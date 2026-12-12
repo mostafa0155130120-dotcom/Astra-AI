@@ -14,9 +14,12 @@ from app.agents.tools import execute_native_agent
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
+import logging
 import csv
 from pypdf import PdfReader
 from docx import Document as DocxDocument
+
+logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -210,6 +213,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         await db.commit()
         return {"conversation_id":conversation.id,"agent":run.agent,"response":answer}
     except Exception:
+        logger.exception("Astra chat request failed")
         await db.rollback()
         raise HTTPException(status_code=502, detail="Agent execution failed")
 
