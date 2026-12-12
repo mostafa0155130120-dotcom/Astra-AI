@@ -186,12 +186,12 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             answer = native_answer
             run.agent = effective_agent
         else:
-            if effective_agent == "rag":
+            if effective_agent in {"rag", "data_analyst"}:
                 context = await retrieve_document_context(db, user.id, payload.message)
                 if context:
-                    agent_message += "\n\nUse the following excerpts from this user's uploaded documents. Cite the filename and page shown in each source label. If the excerpts do not contain the answer, say so clearly.\n\n" + context
+                    agent_message += "\n\nUse the following excerpts from this user's uploaded files as the source data. For data-analysis requests, calculate only from the provided rows, explain the method, and cite the filename and page shown in each source label. If the excerpts do not contain enough data, say so clearly.\n\n" + context
                 else:
-                    agent_message += "\n\nNo uploaded document excerpts were found. Ask the user to upload a PDF, DOCX, or TXT file first."
+                    agent_message += "\n\nNo uploaded file excerpts were found. Ask the user to upload a PDF, DOCX, TXT, or CSV file first."
             result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent})
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
