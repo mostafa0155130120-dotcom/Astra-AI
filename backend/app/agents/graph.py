@@ -4,8 +4,9 @@ from app.llm import generate_text
 
 AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
 
-def route(state: AstraState) -> str:
-    text = state.get("message", "").lower()
+def route(state: AstraState | str) -> str:
+    raw_message = state if isinstance(state, str) else state.get("message", "")
+    text = raw_message.lower()
     if any(k in text for k in ["python", "code", "debug", "error", "program", "كود", "برمجة", "خطأ", "ديباج"]): return "coding"
     if any(k in text for k in ["email", "gmail", "send mail", "ايميل", "إيميل", "بريد"]): return "email"
     if any(k in text for k in ["pdf", "document", "knowledge base", "file", "مستند", "ملف", "وثيقة"]): return "rag"
