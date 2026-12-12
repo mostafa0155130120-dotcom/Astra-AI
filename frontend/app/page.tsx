@@ -124,8 +124,8 @@ export default function Home() {
         <section className="documents-panel">
           <div className="documents-heading"><strong>My Documents</strong><span>{documents.length} files</span></div>
           <label className="upload-control">
-            <span>{uploading ? "Uploading..." : "＋ Upload PDF / DOCX / TXT"}</span>
-            <input type="file" accept=".pdf,.docx,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading} />
+            <span>{uploading ? "Uploading..." : "＋ Upload PDF / DOCX / TXT / CSV"}</span>
+            <input type="file" accept=".pdf,.docx,.txt,.csv,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading} />
           </label>
           <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
