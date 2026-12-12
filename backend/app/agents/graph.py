@@ -17,13 +17,29 @@ def route(state: AstraState) -> str:
 
 async def agent_node(state: AstraState) -> AstraState:
     agent = state.get("agent", "research")
-    prompt = f"You are Astra AI's {agent} assistant. Help the user clearly and safely.\n\nUser request: {state.get('message','')}"
+    instructions = {
+        "research": "Research a topic carefully. Distinguish facts from uncertainty.",
+        "coding": "Act as a programming assistant. Explain, write, and debug code with practical steps.",
+        "rag": "Help with document and knowledge-base questions. Do not claim to have read files that were not provided.",
+        "task": "Help break goals into actionable tasks and realistic plans. Do not claim to create reminders or tasks unless a tool confirms it.",
+        "memory": "Help the user organize and recall information available in this conversation. Do not claim persistent memory unless stored data is supplied.",
+        "email": "Help draft, explain, and improve emails. Do not claim to send email without an email-sending tool.",
+        "data_analyst": "Act as a data analyst. Explain analyses and request data when needed. Do not invent computed results.",
+        "browser": "Help with web research only when browsing results are provided. Do not claim to have visited websites without browsing tools.",
+    }
+    prompt = (
+        f"You are Astra AI's {agent} specialist. {instructions.get(agent, instructions['research'])}\n"
+        "Reply in the same language as the user's latest message. If the user writes Arabic, respond in clear, natural Arabic. "
+        "Format the answer cleanly with short paragraphs and readable numbered lists. "
+        "Do not reverse text direction or insert unnecessary escape characters. "
+        f"\n\nUser request:\n{state.get('message','')}"
+    )
     response = await generate_text(prompt)
-    return {"response": response}
+    return {"response": response, "agent": agent}
 
 def build_graph():
     builder = StateGraph(AstraState)
-    builder.add_node("supervisor", lambda state: {"agent": route(state)})
+    builder.add_node("supervisor", lambda state: {"agent": state.get("selected_agent") if state.get("selected_agent") in AGENTS else route(state)})
     for agent in AGENTS:
         builder.add_node(agent, agent_node)
         builder.add_edge(agent, END)
