@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,9 +7,13 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate
 from app.agents.graph import graph
+from io import BytesIO
+from pathlib import Path
+from pypdf import PdfReader
+from docx import Document as DocxDocument
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -55,6 +59,83 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
 async def me(user: User = Depends(current_user)):
     return {"id":user.id,"email":user.email}
 
+@app.post("/documents")
+async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    filename = Path(file.filename or "upload").name
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".pdf", ".txt", ".docx"}:
+        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT")
+    raw = await file.read()
+    if not raw or len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
+    pages = []
+    try:
+        if suffix == ".pdf":
+            reader = PdfReader(BytesIO(raw))
+            if reader.is_encrypted:
+                raise HTTPException(status_code=400, detail="Password-protected PDFs are not supported")
+            pages = [(i + 1, page.extract_text() or "") for i, page in enumerate(reader.pages)]
+        elif suffix == ".docx":
+            docx_file = DocxDocument(BytesIO(raw))
+            text_content = "\n".join(p.text for p in docx_file.paragraphs if p.text.strip())
+            pages = [(None, text_content)]
+        else:
+            pages = [(None, raw.decode("utf-8-sig"))]
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not read this file. Check that it is a valid, text-based document.")
+    chunks = []
+    for page_no, page_text in pages:
+        cleaned = " ".join(page_text.split())
+        for start in range(0, len(cleaned), 900):
+            piece = cleaned[start:start + 1100]
+            if len(piece.strip()) >= 20:
+                chunks.append((page_no, piece))
+    if not chunks:
+        raise HTTPException(status_code=400, detail="No readable text found. Scanned PDFs need OCR before upload.")
+    doc = UserDocument(user_id=user.id, filename=filename, file_type=suffix[1:], chunk_count=len(chunks))
+    db.add(doc)
+    await db.flush()
+    for page_no, content in chunks:
+        db.add(DocumentChunk(document_id=doc.id, user_id=user.id, page_number=page_no, content=content))
+    await db.commit()
+    return {"id": doc.id, "filename": filename, "file_type": doc.file_type, "chunk_count": len(chunks), "message": "Document indexed successfully"}
+
+@app.get("/documents")
+async def list_documents(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    rows = await db.scalars(select(UserDocument).where(UserDocument.user_id == user.id).order_by(UserDocument.created_at.desc()))
+    return [{"id":d.id,"filename":d.filename,"file_type":d.file_type,"chunk_count":d.chunk_count,"created_at":d.created_at} for d in rows]
+
+@app.delete("/documents/{document_id}")
+async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    doc = await db.scalar(select(UserDocument).where(UserDocument.id == document_id, UserDocument.user_id == user.id))
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    chunks = await db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == doc.id, DocumentChunk.user_id == user.id))
+    for chunk in chunks:
+        await db.delete(chunk)
+    await db.delete(doc)
+    await db.commit()
+    return {"deleted": True}
+
+async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
+    rows = await db.scalars(select(DocumentChunk).where(DocumentChunk.user_id == user_id))
+    chunks = list(rows)
+    terms = {w.lower() for w in query.split() if len(w) > 2}
+    scored = []
+    for chunk in chunks:
+        words = set(chunk.content.lower().split())
+        score = len(terms & words)
+        if score:
+            doc = await db.scalar(select(UserDocument).where(UserDocument.id == chunk.document_id, UserDocument.user_id == user_id))
+            scored.append((score, doc.filename if doc else "Document", chunk.page_number, chunk.content))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    selected = scored[:6]
+    if not selected and chunks:
+        selected = [(0, "Document", c.page_number, c.content) for c in chunks[:3]]
+    return "\n\n".join(f"[Source: {name}" + (f", page {page}" if page else "") + f"]\n{content}" for _, name, page, content in selected)
+
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     if payload.conversation_id:
@@ -70,7 +151,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
     await db.commit()
     try:
-        result = await graph.ainvoke({"user_id":str(user.id),"message":payload.message,"selected_agent":payload.selected_agent})
+        agent_message = payload.message
+        if payload.selected_agent == "rag":
+            context = await retrieve_document_context(db, user.id, payload.message)
+            if context:
+                agent_message += "\n\nUse the following excerpts from this user's uploaded documents. Cite the filename and page shown in each source label. If the excerpts do not contain the answer, say so clearly.\n\n" + context
+            else:
+                agent_message += "\n\nNo uploaded document excerpts were found. Ask the user to upload a PDF, DOCX, or TXT file first."
+        result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":payload.selected_agent})
         answer = result.get("response", "I could not generate a response.")
         run.status = "completed"
         run.agent = result.get("agent","supervisor")
