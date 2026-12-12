@@ -124,9 +124,10 @@ def _public_http_url(value: str) -> str | None:
 def _is_news_request(message: str) -> bool:
     lowered = message.lower()
     return any(term in lowered for term in [
-        "news", "latest news", "breaking news", "اخبار", "أخبار",
-        "خبر", "أخبار اليوم", "آخر الأخبار", "اخر الاخبار",
-        "آخر أخبار", "اخر اخبار",
+        "news", "latest news", "breaking news", "latest developments",
+        "اخبار", "أخبار", "خبر", "أخبار اليوم", "آخر الأخبار",
+        "اخر الاخبار", "آخر أخبار", "اخر اخبار", "أحدث التطورات",
+        "احدث التطورات", "آخر المستجدات", "اخر المستجدات", "مستجدات",
     ])
 
 
