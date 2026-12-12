@@ -1,5 +1,5 @@
 "use client";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
@@ -29,6 +29,36 @@ export default function Home() {
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function startGuestSession() {
+      try {
+        const savedToken = sessionStorage.getItem("astra_guest_token");
+        if (savedToken) {
+          const check = await fetch("/api/auth/me", { headers: { Authorization: "Bearer " + savedToken } });
+          if (check.ok) {
+            if (!active) return;
+            setToken(savedToken);
+            const docsRes = await fetch("/api/documents", { headers: { Authorization: "Bearer " + savedToken } });
+            if (docsRes.ok && active) setDocuments(await docsRes.json());
+            return;
+          }
+          sessionStorage.removeItem("astra_guest_token");
+        }
+        const res = await fetch("/api/auth/guest", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not start a guest session");
+        if (!active) return;
+        sessionStorage.setItem("astra_guest_token", data.access_token);
+        setToken(data.access_token);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Could not start Astra");
+      }
+    }
+    startGuestSession();
+    return () => { active = false; };
+  }, []);
 
   async function authenticate(e: FormEvent) {
     e.preventDefault(); setError(""); setBusy(true);
@@ -89,8 +119,8 @@ export default function Home() {
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
       <aside className="sidebar"><div className="side-label">CHOOSE YOUR AGENT</div>{agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}<div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div></aside>
-      <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Authenticated":"Get started"}</small></div>
-        {!token ? <form className="welcome" onSubmit={authenticate}><div className="orb"/><h2>{authMode==="register"?"Create your Astra account":"Welcome back"}</h2><p>{authMode==="register"?"Create an account to start using your personal AI workspace.":"Sign in to continue to your AI workspace."}</p><input aria-label="Email" placeholder="Email address" type="email" required value={email} onChange={e=>setEmail(e.target.value)} style={{width:"100%",padding:12,marginBottom:10,borderRadius:10,border:"1px solid #303b56",background:"#0b1120",color:"white"}}/><input aria-label="Password" placeholder={authMode==="register"?"Password (at least 10 characters)":"Password"} type="password" minLength={authMode==="register"?10:1} maxLength={128} required value={password} onChange={e=>setPassword(e.target.value)} style={{width:"100%",padding:12,marginBottom:10,borderRadius:10,border:"1px solid #303b56",background:"#0b1120",color:"white"}}/><button type="submit" disabled={busy} style={{width:"100%",padding:12,border:0,borderRadius:10,background:"#7569ed",color:"white",cursor:"pointer"}}>{busy?"Please wait...":authMode==="register"?"Create account":"Sign in"}</button><p style={{fontSize:12,marginTop:16}}>{authMode==="register"?"Already have an account?":"New to Astra?"} <button type="button" onClick={()=>{setAuthMode(authMode==="register"?"login":"register");setError("");}} style={{background:"none",border:0,color:"#b6adff",cursor:"pointer"}}>{authMode==="register"?"Sign in":"Create an account"}</button></p></form> : <>
+      <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Guest session":"Connecting..." }</small></div>
+        {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section className="documents-panel">
           <div className="documents-heading"><strong>My Documents</strong><span>{documents.length} files</span></div>
           <label className="upload-control">
@@ -100,7 +130,7 @@ export default function Home() {
           <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
           {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}><span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small><button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
-          <p className="document-hint">Files are private to your account. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
+          <p className="document-hint">Files are private to this guest session. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
         </section>
         <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
