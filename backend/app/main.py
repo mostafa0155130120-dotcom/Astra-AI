@@ -70,7 +70,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
     await db.commit()
     try:
-        result = await graph.ainvoke({"user_id":str(user.id),"message":payload.message})
+        result = await graph.ainvoke({"user_id":str(user.id),"message":payload.message,"selected_agent":payload.selected_agent})
         answer = result.get("response", "I could not generate a response.")
         run.status = "completed"
         run.agent = result.get("agent","supervisor")
