@@ -11,9 +11,10 @@ from app.models import User, Conversation, Message, Memory, Task, AgentRun, User
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate
 from app.agents.graph import graph, route
 from app.agents.tools import execute_native_agent
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
+import csv
 from pypdf import PdfReader
 from docx import Document as DocxDocument
 
@@ -76,8 +77,8 @@ async def me(user: User = Depends(current_user)):
 async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     filename = Path(file.filename or "upload").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".pdf", ".txt", ".docx"}:
-        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT")
+    if suffix not in {".pdf", ".txt", ".docx", ".csv"}:
+        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV")
     raw = await file.read()
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
@@ -92,6 +93,15 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
             docx_file = DocxDocument(BytesIO(raw))
             text_content = "\n".join(p.text for p in docx_file.paragraphs if p.text.strip())
             pages = [(None, text_content)]
+        elif suffix == ".csv":
+            csv_text = raw.decode("utf-8-sig")
+            rows = list(csv.reader(StringIO(csv_text)))
+            if not rows:
+                raise HTTPException(status_code=400, detail="The CSV file is empty.")
+            header = rows[0]
+            formatted = [" | ".join(header)]
+            formatted.extend(" | ".join(row) for row in rows[1:])
+            pages = [(None, "\n".join(formatted))]
         else:
             pages = [(None, raw.decode("utf-8-sig"))]
     except HTTPException:
