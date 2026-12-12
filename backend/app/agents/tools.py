@@ -89,11 +89,14 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
 
 # Web research and page-reading tools
 import asyncio
+import logging
 import ipaddress
 import socket
 from urllib.parse import urlsplit, urlunsplit
 import httpx
 from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
 
 
 def _public_http_url(value: str) -> str | None:
@@ -232,5 +235,7 @@ async def execute_web_agent(agent: str, message: str) -> str | None:
             + "\n\nResearch requirement: compare specific factual claims across genuinely independent sources. "
             "Do not call a claim verified merely because it appears in a search snippet or several pages."
         )
-    except Exception:
-        return "Live web search is temporarily unavailable. Please try again later."
+    except Exception as exc:
+        logger.exception("Astra live web research failed")
+        # Return a concise diagnostic without exposing credentials or request headers.
+        return f"تعذر تشغيل البحث المباشر. نوع الخطأ: {type(exc).__name__}. التفاصيل: {str(exc)[:300] or 'لا توجد تفاصيل إضافية'}. راجع Runtime Logs لمعرفة السبب الكامل."
