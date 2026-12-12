@@ -158,6 +158,8 @@ async def execute_web_agent(agent: str, message: str) -> str | None:
     """Run real public-web search/page reading for Research and Browser agents."""
     if agent not in {"research", "browser"}:
         return None
+    if agent == "research" and not any(term in message.lower() for term in ["research", "search", "find", "latest", "current", "news", "ابحث", "دور على", "اخر", "آخر", "معلومات عن", "مصادر"]):
+        return None
     url_match = re.search(r"https?://\S+", message)
     if agent == "browser" and url_match:
         url = url_match.group(0).rstrip(".,;)")
