@@ -14,7 +14,10 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
     text = message.strip()
     lowered = text.lower()
 
-    if agent in {"research", "browser"}:\n        return await execute_web_agent(agent, text)\n\n    if agent == "task":
+    if agent in {"research", "browser"}:
+        return await execute_web_agent(agent, text)
+
+    if agent == "task":
         if any(k in lowered for k in ["list tasks", "show tasks", "my tasks", "مهامي", "اعرض المهام", "كل المهام", "قائمة المهام"]):
             rows = await db.scalars(select(Task).where(Task.user_id == user_id).order_by(Task.created_at.desc()).limit(30))
             tasks = list(rows)
