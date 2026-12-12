@@ -13,3 +13,17 @@ button,input{font:inherit}.shell{max-width:1120px;margin:0 auto;padding:28px 22p
 .msg{direction:auto;text-align:start;unicode-bidi:plaintext;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.85;font-family:'DM Sans',Tahoma,Arial,sans-serif}
 .composer input{direction:auto;text-align:start;unicode-bidi:plaintext}
 @media(max-width:700px){.sidebar{display:block;overflow-x:auto;white-space:nowrap;padding:12px}.sidebar .side-label,.agent-note{display:none}.sidebar .agent{display:inline-block;width:auto;margin:2px 4px 2px 0}.layout{grid-template-columns:1fr}}
+
+
+.documents-panel{margin:14px 0 4px;padding:14px;border:1px solid var(--line);border-radius:14px;background:#0c1322}
+.documents-heading{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:10px}
+.documents-heading span,.document-hint,.document-list small{color:var(--muted);font-size:11px}
+.upload-control{display:block;text-align:center;padding:11px;border:1px dashed #6258d8;border-radius:10px;color:#d9d4ff;font-size:12px;cursor:pointer;background:#17172f}
+.upload-control input{display:none}
+.summary-control{margin-top:8px;width:100%;padding:9px;border:1px solid var(--line);border-radius:9px;background:#151e30;color:var(--text);font-size:12px;cursor:pointer}
+.document-notice{font-size:12px;color:#a5f3c5}
+.document-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}
+.document-list li{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
+.document-list li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.document-list li button{border:0;background:transparent;color:#fca5a5;font-size:18px;cursor:pointer}
+.document-hint{line-height:1.5;margin:10px 0 0}
