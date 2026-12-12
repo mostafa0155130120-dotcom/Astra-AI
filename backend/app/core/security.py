@@ -14,9 +14,10 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     return _password_hash.verify(password, password_hash)
 
-def create_access_token(subject: str) -> str:
+def create_access_token(subject: str, expires_minutes: int | None = None) -> str:
     now = datetime.now(timezone.utc)
-    payload = {"sub": subject, "iat": now, "exp": now + timedelta(minutes=settings.access_token_expire_minutes), "iss": "astra-ai", "typ": "access"}
+    lifetime = expires_minutes if expires_minutes is not None else settings.access_token_expire_minutes
+    payload = {"sub": subject, "iat": now, "exp": now + timedelta(minutes=lifetime), "iss": "astra-ai", "typ": "access"}
     return jwt.encode(payload, settings.secret_key, algorithm="HS256")
 
 def decode_access_token(token: str) -> str:
