@@ -1,0 +1,45 @@
+from functools import lru_cache
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    app_name: str = "Astra AI"
+    app_env: str = "development"
+    debug: bool = False
+    secret_key: str = "replace-with-a-long-random-secret"
+    access_token_expire_minutes: int = 30
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/astra_ai"
+    google_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    cors_origins: str = "http://localhost:3000"
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        url = self.database_url
+        if url.startswith("postgres://"):
+            return url.replace("postgres://", "postgresql+asyncpg://", 1)
+        if url.startswith("postgresql://"):
+            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        return url
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [x.strip() for x in self.cors_origins.split(",") if x.strip()]
+
+    @model_validator(mode="after")
+    def validate_production(self):
+        if self.app_env.lower() == "production":
+            if len(self.secret_key) < 32 or self.secret_key == "replace-with-a-long-random-secret":
+                raise ValueError("Set a strong SECRET_KEY (at least 32 characters) in production")
+            if "*" in self.allowed_origins:
+                raise ValueError("Wildcard CORS origins are forbidden in production")
+            if not self.sqlalchemy_database_url.startswith("postgresql+asyncpg://"):
+                raise ValueError("Production requires PostgreSQL")
+        return self
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+settings = get_settings()
