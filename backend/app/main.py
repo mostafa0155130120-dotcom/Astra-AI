@@ -122,18 +122,23 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), 
 async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
     rows = await db.scalars(select(DocumentChunk).where(DocumentChunk.user_id == user_id))
     chunks = list(rows)
-    terms = {w.lower() for w in query.split() if len(w) > 2}
+    if not chunks:
+        return ""
+    summary_request = any(term in query.lower() for term in ["summarize", "summary", "لخص", "تلخيص", "ملخص"])
+    terms = {w.strip(".,!?؟،:;()[]{}").lower() for w in query.split() if len(w) > 2}
     scored = []
     for chunk in chunks:
-        words = set(chunk.content.lower().split())
+        words = {w.strip(".,!?؟،:;()[]{}").lower() for w in chunk.content.split()}
         score = len(terms & words)
-        if score:
-            doc = await db.scalar(select(UserDocument).where(UserDocument.id == chunk.document_id, UserDocument.user_id == user_id))
-            scored.append((score, doc.filename if doc else "Document", chunk.page_number, chunk.content))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    selected = scored[:6]
-    if not selected and chunks:
-        selected = [(0, "Document", c.page_number, c.content) for c in chunks[:3]]
+        doc = await db.scalar(select(UserDocument).where(UserDocument.id == chunk.document_id, UserDocument.user_id == user_id))
+        scored.append((score, doc.filename if doc else "Document", chunk.page_number, chunk.content))
+    if summary_request:
+        selected = scored[:12]
+    else:
+        scored.sort(key=lambda item: item[0], reverse=True)
+        selected = [item for item in scored if item[0] > 0][:6]
+        if not selected:
+            selected = scored[:3]
     return "\n\n".join(f"[Source: {name}" + (f", page {page}" if page else "") + f"]\n{content}" for _, name, page, content in selected)
 
 @app.post("/chat")
