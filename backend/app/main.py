@@ -9,7 +9,8 @@ from app.db import Base, engine, get_db
 from app.dependencies import current_user
 from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate
-from app.agents.graph import graph
+from app.agents.graph import graph, route
+from app.agents.tools import execute_native_agent
 from io import BytesIO
 from pathlib import Path
 import secrets
@@ -169,16 +170,22 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     await db.commit()
     try:
         agent_message = payload.message
-        if payload.selected_agent == "rag":
-            context = await retrieve_document_context(db, user.id, payload.message)
-            if context:
-                agent_message += "\n\nUse the following excerpts from this user's uploaded documents. Cite the filename and page shown in each source label. If the excerpts do not contain the answer, say so clearly.\n\n" + context
-            else:
-                agent_message += "\n\nNo uploaded document excerpts were found. Ask the user to upload a PDF, DOCX, or TXT file first."
-        result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":payload.selected_agent})
-        answer = result.get("response", "I could not generate a response.")
+        effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
+        native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
+        if native_answer is not None:
+            answer = native_answer
+            run.agent = effective_agent
+        else:
+            if effective_agent == "rag":
+                context = await retrieve_document_context(db, user.id, payload.message)
+                if context:
+                    agent_message += "\n\nUse the following excerpts from this user's uploaded documents. Cite the filename and page shown in each source label. If the excerpts do not contain the answer, say so clearly.\n\n" + context
+                else:
+                    agent_message += "\n\nNo uploaded document excerpts were found. Ask the user to upload a PDF, DOCX, or TXT file first."
+            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent})
+            answer = result.get("response", "I could not generate a response.")
+            run.agent = result.get("agent", effective_agent)
         run.status = "completed"
-        run.agent = result.get("agent","supervisor")
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
