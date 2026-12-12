@@ -1,30 +1,43 @@
-# Astra AI
+# Astra AI ✦
 
-A multi-user AI assistant starter built around a FastAPI backend, a Next.js web interface, and a LangGraph agent supervisor.
+A multi-agent AI assistant foundation for students and knowledge workers. Astra combines a Next.js interface, a FastAPI API, PostgreSQL persistence, and a LangGraph supervisor.
 
-## Current scope
+## What is included
 
-The starter includes:
-- FastAPI API with JWT authentication.
-- SQLAlchemy data models for users, workspaces, conversations, runs, memories, documents, tasks, and approvals.
-- LangGraph routing scaffold for Research, Coding, RAG, Task, Personal Memory, Email, Data Analyst, and Browser agents.
-- Gemini provider integration (requires an API key).
-- Next.js responsive web UI.
-- PostgreSQL/pgvector Docker Compose setup.
-- Render Blueprint and GitHub Actions CI scaffold.
+- **Web app:** responsive Next.js chat interface and same-origin API proxy.
+- **API:** FastAPI registration/login, bearer-token authentication, conversations, messages, tasks, and personal memories.
+- **Agent orchestration:** LangGraph supervisor routing across Research, Coding, RAG, Task, Memory, Email, Data Analyst, and Browser roles.
+- **LLM provider:** optional Gemini integration through `GOOGLE_API_KEY`.
+- **Persistence:** SQLAlchemy async models backed by PostgreSQL.
+- **Operations:** Docker Compose, container files, Render Blueprint, GitHub Actions CI, and a production-readiness checklist.
 
-## Status
+## Quick start
 
-This repository is being initialized. The current implementation is an MVP foundation, **not yet production-ready**. External integrations, hardened authorization, durable background execution, complete retrieval pipelines, browser automation, sandboxed code execution, and end-to-end deployment validation remain to be completed.
+1. Copy `.env.example` to `.env` and set a long random `SECRET_KEY`.
+2. Set `GOOGLE_API_KEY` if you want model responses.
+3. Start services: `docker compose up --build`.
+4. Open the web app at http://localhost:3000 and API docs at http://localhost:8000/docs.
 
-See [production readiness](docs/production-readiness.md) and [implementation status](docs/implementation-status.md) once the application source is uploaded.
+For local development without Docker, install `backend/requirements.txt`, run the API from `backend` with `uvicorn app.main:app --reload`, then install frontend packages and run `npm run dev` from `frontend`.
 
-## Local development
+## API account setup
 
-1. Copy `.env.example` to `.env` and configure secrets.
-2. Start PostgreSQL with `docker compose up -d db`.
-3. Install backend dependencies from `backend/requirements.txt`.
-4. Start the API with `uvicorn app.main:app --reload` from `backend`.
-5. Install frontend dependencies from `frontend/package.json` and run the Next.js development server.
+Register an account with:
 
-Never commit real API keys, passwords, OAuth client secrets, or production database URLs.
+```bash
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"you@example.com","password":"a-long-unique-password"}'
+```
+
+Use the returned access token in the frontend sign-in flow (or send it as `Authorization: Bearer <token>`).
+
+## Deployment
+
+A starter Render Blueprint is provided in `render.yaml`. Review service names, region, database plan, environment variables, and current provider pricing/limits before deploying. Set `GOOGLE_API_KEY` as a secret in the hosting dashboard; never commit credentials.
+
+## Important: MVP, not production-ready
+
+This repository is an initial working foundation, not a fully delivered production product. The agent roles currently share a generic LLM node. Gmail OAuth, actual browser automation, secure code execution, document ingestion/vector retrieval, specialist data analysis, durable background jobs, streaming, full tenant/workspace isolation, migrations, rate limiting, monitoring, and end-to-end security testing remain to be implemented.
+
+Read [implementation status](docs/implementation-status.md), [architecture](docs/architecture.md), and [production readiness](docs/production-readiness.md) before using it with real users.
