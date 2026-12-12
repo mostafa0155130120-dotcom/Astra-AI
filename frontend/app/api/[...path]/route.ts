@@ -7,10 +7,14 @@ async function proxy(request: NextRequest, context: { params: { path: string[] }
   const url = new URL("/" + path, API);
   request.nextUrl.searchParams.forEach((value,key)=>url.searchParams.set(key,value));
   try {
-    const response = await fetch(url,{method:request.method,headers:{
-      "Content-Type":request.headers.get("content-type") || "application/json",
+    const contentType = request.headers.get("content-type") || "";
+    const isMultipart = contentType.includes("multipart/form-data");
+    const headers: HeadersInit = {
+      ...(isMultipart ? {} : {"Content-Type": contentType || "application/json"}),
       ...(request.headers.get("authorization") ? {Authorization:request.headers.get("authorization")!} : {})
-    },body:["GET","HEAD"].includes(request.method)?undefined:await request.text(),cache:"no-store"});
+    };
+    const body = ["GET","HEAD"].includes(request.method) ? undefined : isMultipart ? await request.formData() : await request.text();
+    const response = await fetch(url,{method:request.method,headers,body:body as BodyInit | undefined,cache:"no-store"});
     return new NextResponse(response.body,{status:response.status,headers:{"Content-Type":response.headers.get("content-type") || "application/json","Cache-Control":"no-store"}});
   } catch {
     return NextResponse.json({detail:"Astra API is unavailable"},{status:503});
