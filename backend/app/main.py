@@ -12,6 +12,7 @@ from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatReques
 from app.agents.graph import graph
 from io import BytesIO
 from pathlib import Path
+import secrets
 from pypdf import PdfReader
 from docx import Document as DocxDocument
 
@@ -36,6 +37,17 @@ async def ready(db: AsyncSession = Depends(get_db)):
         return {"status":"ready","database":"ok"}
     except Exception:
         raise HTTPException(status_code=503, detail="Database unavailable")
+
+@app.post("/auth/guest", response_model=TokenResponse)
+async def create_guest_session(db: AsyncSession = Depends(get_db)):
+    """Create an isolated anonymous workspace for a guest visitor."""
+    guest_email = f"guest-{secrets.token_hex(16)}@guest.astra.local"
+    guest_password = secrets.token_urlsafe(32)
+    user = User(email=guest_email, password_hash=hash_password(guest_password))
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return TokenResponse(access_token=create_access_token(str(user.id)))
 
 @app.post("/auth/register", response_model=TokenResponse)
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
