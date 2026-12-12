@@ -15,6 +15,18 @@ const agents = [
   { id: "browser", label: "◎ Browser", description: "Web browsing" },
 ] as const;
 
+async function readApiResponse<T = any>(res: Response): Promise<T> {
+  const raw = await res.text();
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    const preview = raw.trim().slice(0, 240);
+    throw new Error(
+      `API returned a non-JSON response (HTTP ${res.status}): ${preview || "empty response"}`
+    );
+  }
+}
+
 export default function Home() {
   const [token,setToken] = useState("");
   const [email,setEmail] = useState("");
@@ -41,13 +53,13 @@ export default function Home() {
             if (!active) return;
             setToken(savedToken);
             const docsRes = await fetch("/api/documents", { headers: { Authorization: "Bearer " + savedToken } });
-            if (docsRes.ok && active) setDocuments(await docsRes.json());
+            if (docsRes.ok && active) setDocuments(await readApiResponse(docsRes));
             return;
           }
           sessionStorage.removeItem("astra_guest_token");
         }
         const res = await fetch("/api/auth/guest", { method: "POST" });
-        const data = await res.json();
+        const data = await readApiResponse(res);
         if (!res.ok) throw new Error(data.detail || "Could not start a guest session");
         if (!active) return;
         sessionStorage.setItem("astra_guest_token", data.access_token);
@@ -65,11 +77,11 @@ export default function Home() {
     try {
       const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
       const res = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if(!res.ok) throw new Error(data.detail || (authMode === "register" ? "Could not create account" : "Invalid email or password"));
       setToken(data.access_token);
       const docsRes = await fetch("/api/documents",{headers:{Authorization:"Bearer "+data.access_token}});
-      if(docsRes.ok) setDocuments(await docsRes.json());
+      if(docsRes.ok) setDocuments(await readApiResponse(docsRes));
     } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
     finally { setBusy(false); }
   }
@@ -83,7 +95,7 @@ export default function Home() {
     setUploading(true); setDocumentNotice("");
     try {
       const res = await fetch("/api/documents", {method:"POST",headers:{Authorization:"Bearer "+token},body:form});
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Upload failed");
       setDocuments(items=>[{id:data.id,filename:data.filename,file_type:data.file_type,chunk_count:data.chunk_count},...items]);
       setSelectedAgent("rag");
@@ -106,7 +118,7 @@ export default function Home() {
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
-      const data=await res.json(); if(!res.ok) throw new Error(data.detail || "Request failed");
+      const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
       setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
