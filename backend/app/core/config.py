@@ -1,6 +1,9 @@
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -18,9 +21,22 @@ class Settings(BaseSettings):
     def sqlalchemy_database_url(self) -> str:
         url = self.database_url
         if url.startswith("postgres://"):
-            return url.replace("postgres://", "postgresql+asyncpg://", 1)
-        if url.startswith("postgresql://"):
-            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+        elif url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+        if url.startswith("postgresql+asyncpg://"):
+            parsed = urlsplit(url)
+            query = []
+            for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+                if key == "channel_binding":
+                    continue
+                if key == "sslmode":
+                    key = "ssl"
+                query.append((key, value))
+            url = urlunsplit(
+                (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
+            )
         return url
 
     @property
@@ -38,8 +54,10 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires PostgreSQL")
         return self
 
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
 
 settings = get_settings()
