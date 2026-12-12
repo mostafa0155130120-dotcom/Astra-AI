@@ -7,12 +7,12 @@ AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst"
 def route(state: AstraState | str) -> str:
     raw_message = state if isinstance(state, str) else state.get("message", "")
     text = raw_message.lower()
+    if "http://" in text or "https://" in text or any(k in text for k in ["search web", "search", "browse", "website", "latest", "news", "ابحث", "دور على", "تصفح", "موقع", "اخر اخبار", "آخر أخبار"]): return "browser"
     if any(k in text for k in ["python", "code", "debug", "error", "program", "كود", "برمجة", "خطأ", "ديباج"]): return "coding"
     if any(k in text for k in ["email", "gmail", "send mail", "ايميل", "إيميل", "بريد"]): return "email"
     if any(k in text for k in ["pdf", "document", "knowledge base", "file", "مستند", "ملف", "وثيقة"]): return "rag"
     if any(k in text for k in ["analyze", "csv", "dataset", "excel", "data", "حلل", "تحليل", "بيانات", "داتا", "جدول"]): return "data_analyst"
     if any(k in text for k in ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر"]): return "memory"
-    if any(k in text for k in ["search web", "search", "browse", "website", "latest", "news", "ابحث", "دور على", "تصفح", "موقع", "اخر اخبار", "آخر أخبار"]): return "browser"
     if any(k in text for k in ["task", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"]): return "task"
     return "research"
 
