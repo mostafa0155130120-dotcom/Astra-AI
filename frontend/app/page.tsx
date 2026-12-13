@@ -374,8 +374,6 @@ export default function Home() {
         setToolHistory(null);
         setRunDocumentSources([]);
         setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
-        setRagDocumentUses([]);
-        setRagDocumentNotice("");
       }
     } catch {
       setToolHistory(null);
