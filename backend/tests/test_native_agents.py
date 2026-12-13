@@ -19,12 +19,18 @@ class FakeDb:
         self.existing_task = existing_task
         self.existing_memories = existing_memories or []
         self.commits = 0
+        self.flushes = 0
 
     def add(self, item):
         self.item = item
 
     async def commit(self):
         self.commits += 1
+
+    async def flush(self):
+        self.flushes += 1
+        if self.item is not None and getattr(self.item, "id", None) is None:
+            self.item.id = 41
 
     async def refresh(self, item):
         item.id = 41
@@ -42,7 +48,8 @@ async def test_task_creation_persists_and_returns_id():
     response = await execute_native_agent(
         "task", "add task Review the RAG notes", 7, db
     )
-    assert db.commits == 1
+    assert db.commits == 0
+    assert db.flushes == 1
     assert db.item.description == "Review the RAG notes"
     assert db.item.user_id == 7
     assert "ID #41" in response
