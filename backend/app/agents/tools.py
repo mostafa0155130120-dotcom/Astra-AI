@@ -65,7 +65,7 @@ async def execute_native_agent(
                 for task in tasks
             )
 
-        complete = re.search(r"(?:complete|finish|done|mark\s+done|اكمل|خلص|انهِ|انهي).*?#?\s*(\d+)", lowered)
+        complete = re.match(r"^(?:please\s+)?(?:complete|finish|mark\s+done)\s+(?:task\s+)?#?\s*(\d+)\s*$|^(?:اكمل|خلص|انهِ|انهي)\s+(?:المهمة|مهمة)?\s*#?\s*(\d+)\s*$", text, re.IGNORECASE)
         if complete:
             if not can_execute_automatically("task.update"):
                 raise PermissionError("Task updates are not permitted by the tool policy.")
@@ -101,7 +101,7 @@ async def execute_native_agent(
                 raise RuntimeError("Task deletion could not be verified after flush.")
             return _localized(text, f"تم حذف المهمة #{task_id}.", f"Task #{task_id} was deleted.")
 
-        is_create = any(k in lowered for k in ["add task", "create task", "new task", "ضيف مهمة", "اضف مهمة", "أضف مهمة", "اعمل مهمة", "سجل مهمة", "عايز اعمل تاسك"])
+        is_create = bool(re.match(r"^(?:please\s+)?(?:add|create|new)\s+task\b|^(?:ضيف|اضف|أضف|اعمل|سجل)\s+(?:لي\s+)?(?:مهمة|تاسك)\b|^عايز\s+اعمل\s+(?:مهمة|تاسك)\b", text, re.IGNORECASE))
         if is_create:
             if not can_execute_automatically("task.create"):
                 raise PermissionError("Task creation is not permitted by the tool policy.")
@@ -159,7 +159,7 @@ async def execute_native_agent(
                 raise RuntimeError("Memory deletion could not be verified after flush.")
             return _localized(text, f"تم حذف المعلومة #{memory_id} من ذاكرة مساحة العمل.", f"Memory #{memory_id} was deleted from this workspace.")
 
-        is_save = any(k in lowered for k in ["remember that", "remember:", "save memory", "store this", "افتكر ان", "افتكر إن", "احفظ ان", "احفظ إن", "خزن ان", "خزن إن", "سجل عندك"])
+        is_save = bool(re.match(r"^(?:please\s+)?(?:remember\s+that|remember:|save\s+memory|store\s+this)\b|^(?:افتكر\s+ان|احفظ\s+ان|خزن\s+ان|سجل\s+عندك)\b", text, re.IGNORECASE))
         if is_save:
             if not can_execute_automatically("memory.create"):
                 raise PermissionError("Memory creation is not permitted by the tool policy.")
