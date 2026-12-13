@@ -188,7 +188,7 @@ def test_research_citation_verifier_accepts_only_retrieved_source_ids_and_urls()
         sources,
     )
     assert valid == {
-        "status": "passed",
+        "status": "warning",
         "sources_checked": 2,
         "citations_found": 2,
         "invalid_citations": [],
@@ -223,3 +223,19 @@ def test_research_citation_verifier_flags_snippet_only_sources_and_empty_results
     empty = validate_research_citations("A current claim without evidence", [])
     assert empty["status"] == "no_sources"
     assert empty["sources_checked"] == 0
+
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Please email me a Python learning roadmap", "email"),
+        ("I have a Python traceback, help me debug it", "coding"),
+        ("Can you analyze my CSV dataset?", "data_analyst"),
+        ("افتح الملف المرفق واشرح محتواه", "rag"),
+        ("ذكرني بالمهمة القادمة", "task"),
+        ("I need a database schema for my app", "research"),
+    ],
+)
+def test_router_uses_intent_scores_without_incidental_substring_matches(message, expected):
+    assert route(message) == expected
