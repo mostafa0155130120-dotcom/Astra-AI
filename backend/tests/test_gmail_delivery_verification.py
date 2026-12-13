@@ -170,3 +170,49 @@ async def test_gmail_approval_status_does_not_disclose_other_users_approval():
         await main_module.get_gmail_approval_status(43, MissingApprovalDb(), SimpleNamespace(id=999))
 
     assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_agent_run_failure_is_persisted_after_chat_transaction_rollback():
+    from app.main import _mark_agent_run_failed
+
+    failed_run = SimpleNamespace(
+        id=91,
+        user_id=8,
+        status="running",
+        output_text=None,
+    )
+
+    class FailureStateDb:
+        def __init__(self):
+            self.commits = 0
+            self.statement = None
+
+        async def scalar(self, statement):
+            self.statement = statement
+            return failed_run
+
+        async def commit(self):
+            self.commits += 1
+
+    db = FailureStateDb()
+    await _mark_agent_run_failed(db, 91, 8)
+
+    assert failed_run.status == "failed"
+    assert failed_run.output_text == "Agent execution failed. See server logs for diagnostics."
+    assert db.commits == 1
+    assert db.statement is not None
+
+
+@pytest.mark.asyncio
+async def test_agent_run_failure_persistence_is_safe_when_run_is_missing():
+    from app.main import _mark_agent_run_failed
+
+    class MissingRunDb:
+        async def scalar(self, statement):
+            return None
+
+        async def commit(self):
+            raise AssertionError("No row means no commit is required.")
+
+    await _mark_agent_run_failed(MissingRunDb(), 999, 8)
