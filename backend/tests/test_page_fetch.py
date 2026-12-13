@@ -129,3 +129,28 @@ def test_html_parser_handles_nested_blocked_tags():
     parser = page_fetch._PageTextParser()
     parser.feed("<iframe>outer<svg>inner</svg>still outer</iframe><p>visible</p>")
     assert " ".join(" ".join(parser.parts).split()) == "visible"
+
+
+
+def test_abort_connection_shuts_down_active_socket():
+    class FakeSocket:
+        def __init__(self):
+            self.shutdown_called = False
+            self.closed = False
+
+        def shutdown(self, how):
+            self.shutdown_called = True
+
+        def close(self):
+            self.closed = True
+
+    sock = FakeSocket()
+    connection = type("Connection", (), {"sock": sock})()
+    page_fetch._abort_connection(connection)
+    assert sock.shutdown_called
+    assert sock.closed
+
+
+def test_abort_connection_tolerates_missing_socket():
+    connection = type("Connection", (), {"sock": None})()
+    page_fetch._abort_connection(connection)
