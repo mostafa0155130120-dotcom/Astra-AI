@@ -198,6 +198,6 @@ async def fetch_webpage(url: str) -> dict[str, str] | None:
         )
     except asyncio.TimeoutError:
         return {"error": "The webpage took too long to respond."}
-    except (ValueError, OSError, http.client.HTTPException, ssl.SSLError):
+    except Exception:
         # Keep network details and internal destination information out of prompts.
         return {"error": "The webpage could not be safely fetched or was not readable."}
