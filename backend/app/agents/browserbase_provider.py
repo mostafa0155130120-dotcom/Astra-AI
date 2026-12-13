@@ -266,26 +266,26 @@ class BrowserbaseProvider:
                     if action.kind is BrowserActionKind.NAVIGATE:
                         await page.goto(action.url, wait_until="domcontentloaded", timeout=15_000)
                         consent_note = await _apply_cookie_consent(page, cookie_policy)
-                    elif cookie_policy != "ask":
+                    else:
                         consent_note = await _apply_cookie_consent(page, cookie_policy)
-                    elif action.kind is BrowserActionKind.SNAPSHOT:
-                        snapshot = (await page.locator("body").inner_text(timeout=8_000))[:MAX_SNAPSHOT_CHARS]
-                        verified = True
-                    elif action.kind is BrowserActionKind.CLICK:
-                        await page.locator(action.selector).click(timeout=8_000)
-                    elif action.kind is BrowserActionKind.FILL:
-                        locator = page.locator(action.selector)
-                        await locator.fill(action.value, timeout=8_000)
-                        verified = await locator.input_value(timeout=3_000) == action.value
-                    elif action.kind is BrowserActionKind.SELECT_OPTION:
-                        locator = page.locator(action.selector)
-                        await locator.select_option(action.value, timeout=8_000)
-                        verified = await locator.input_value(timeout=3_000) == action.value
-                    elif action.kind is BrowserActionKind.PRESS:
-                        await page.locator(action.selector).press(action.value, timeout=8_000)
-                    elif action.kind is BrowserActionKind.SCROLL:
-                        await page.mouse.wheel(0, 700)
-                        verified = True
+                        if action.kind is BrowserActionKind.SNAPSHOT:
+                            snapshot = (await page.locator("body").inner_text(timeout=8_000))[:MAX_SNAPSHOT_CHARS]
+                            verified = True
+                        elif action.kind is BrowserActionKind.CLICK:
+                            await page.locator(action.selector).click(timeout=8_000)
+                        elif action.kind is BrowserActionKind.FILL:
+                            locator = page.locator(action.selector)
+                            await locator.fill(action.value, timeout=8_000)
+                            verified = await locator.input_value(timeout=3_000) == action.value
+                        elif action.kind is BrowserActionKind.SELECT_OPTION:
+                            locator = page.locator(action.selector)
+                            await locator.select_option(action.value, timeout=8_000)
+                            verified = await locator.input_value(timeout=3_000) == action.value
+                        elif action.kind is BrowserActionKind.PRESS:
+                            await page.locator(action.selector).press(action.value, timeout=8_000)
+                        elif action.kind is BrowserActionKind.SCROLL:
+                            await page.mouse.wheel(0, 700)
+                            verified = True
 
                     current_url = page.url
                     if current_url.startswith("https://"):
