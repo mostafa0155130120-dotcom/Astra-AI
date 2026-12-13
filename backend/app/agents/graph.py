@@ -21,7 +21,7 @@ _AGENT_KEYWORDS = {
 
 
 def extract_url(message: str) -> str | None:
-    match = re.search(r'https?://[^\\s<>"\\]]+', message or "", re.IGNORECASE)
+    match = re.search(r'https?://[^\s<>"\]]+', message or "", re.IGNORECASE)
     return match.group(0).rstrip(".,;:!?،؛؟)]}") if match else None
 
 
@@ -30,7 +30,7 @@ def route(state: AstraState | str) -> str:
     text = raw_message.lower()
     if extract_url(text):
         return "browser"
-    # Explicit action verbs and domain terms take precedence over generic "search".
+    # Action-oriented specialist intents take precedence over generic research terms.
     priority = ["task", "memory", "email", "data_analyst", "coding", "rag", "browser", "research"]
     for agent in priority:
         if any(keyword in text for keyword in _AGENT_KEYWORDS[agent]):
@@ -42,7 +42,7 @@ def response_language(message: str) -> str:
     letters = [ch for ch in message if ch.isalpha()]
     if not letters:
         return "English"
-    arabic = sum("\\u0600" <= ch <= "\\u06FF" for ch in letters)
+    arabic = sum("\u0600" <= ch <= "\u06FF" for ch in letters)
     return "Arabic" if arabic / len(letters) >= 0.25 else "English"
 
 
@@ -59,7 +59,7 @@ AGENT_INSTRUCTIONS = {
         "Prefer minimal, maintainable changes; show complete runnable examples when practical; include edge cases and tests. "
         "If static Python inspection is supplied, treat it as deterministic evidence and distinguish warnings from confirmed bugs. "
         "Never claim code was executed, tested, installed, or deployed unless a tool result confirms it. "
-        "Never execute arbitrary user code or recommend running destructive commands without explaining their impact."
+        "Never execute arbitrary user code or recommend destructive commands without explaining their impact."
     ),
     "rag": (
         "You are Astra Knowledge, a document-grounded assistant. Answer from the supplied excerpts only for claims about the user's files. "
