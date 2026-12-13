@@ -40,7 +40,11 @@ async def test_manual_login_returns_live_view_but_never_remote_session_id(monkey
         async def create_manual_login_session(self, context_id, hostname):
             assert context_id == "remote-context-id"
             assert hostname == "example.com"
-            return "remote-session-secret", "https://debug.browserbase.com/session/short-lived"
+            return "remote-session-secret"
+
+        async def get_live_view_url(self, session_id):
+            assert session_id == "remote-session-secret"
+            return "https://debug.browserbase.com/session/short-lived"
 
         async def release_session(self, session_id):
             raise AssertionError("A newly created session must not be released.")
