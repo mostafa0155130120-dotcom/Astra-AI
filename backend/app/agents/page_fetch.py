@@ -7,6 +7,7 @@ the HTTP client resolve the hostname a second time.
 import asyncio
 import http.client
 import ipaddress
+import queue
 import socket
 import ssl
 import threading
@@ -19,6 +20,9 @@ MAX_RESPONSE_BYTES = 512 * 1024
 MAX_TEXT_CHARS = 20_000
 FETCH_TIMEOUT_SECONDS = 12
 CONNECT_TIMEOUT_SECONDS = 6
+DNS_TIMEOUT_SECONDS = 3
+MAX_CONCURRENT_DNS_LOOKUPS = 4
+_DNS_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_DNS_LOOKUPS)
 _ALLOWED_SCHEMES = {"http": 80, "https": 443}
 _BLOCKED_TAGS = {"script", "style", "noscript", "svg", "iframe", "form", "template"}
 
@@ -91,10 +95,31 @@ def _resolve_public_ip(host: str, port: int) -> str:
         literal = ipaddress.ip_address(host)
         addresses = [literal]
     except ValueError:
+        if not _DNS_SLOTS.acquire(blocking=False):
+            raise TimeoutError("DNS lookup capacity is temporarily exhausted.")
+        result_queue = queue.Queue(maxsize=1)
+
+        def resolve():
+            try:
+                result_queue.put((socket.getaddrinfo(host, port, type=socket.SOCK_STREAM), None))
+            except Exception as exc:
+                result_queue.put((None, exc))
+            finally:
+                _DNS_SLOTS.release()
+
+        # The OS resolver is blocking and cannot be cancelled reliably. Isolate
+        # it in a daemon thread, bound the number of outstanding lookups, and
+        # stop waiting after a strict deadline so stalled DNS cannot occupy an
+        # agent worker or create unbounded resolver threads.
+        threading.Thread(target=resolve, name="astra-page-dns", daemon=True).start()
         try:
-            records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise ValueError("The website hostname could not be resolved.") from exc
+            records, error = result_queue.get(timeout=DNS_TIMEOUT_SECONDS)
+        except queue.Empty as exc:
+            raise TimeoutError("The website hostname lookup timed out.") from exc
+        if error is not None:
+            if isinstance(error, OSError):
+                raise ValueError("The website hostname could not be resolved.") from error
+            raise ValueError("The website hostname could not be resolved.") from error
         addresses = []
         for record in records:
             try:
