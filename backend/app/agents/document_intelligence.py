@@ -97,6 +97,8 @@ def chunk_table_rows(rows: list[list], table_name: str = "Table") -> list[dict]:
                 "section": str(table_name)[:200],
                 "row_number": row_number,
                 "columns": [headers[index] for index, value in enumerate(row) if value and index < len(headers)],
+                "headers": headers,
+                "values": [row[index] if index < len(row) else "" for index in range(len(headers))],
             },
         })
     return chunks
