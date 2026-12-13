@@ -47,6 +47,12 @@ class FakeLocator:
     async def inner_text(self, timeout=None):
         return "Example page body"
 
+    async def count(self):
+        return 1 if self.selector in self.page.consent_buttons else 0
+
+    async def is_visible(self):
+        return self.selector in self.page.consent_buttons
+
     async def fill(self, value, timeout=None):
         self.page.filled = value
 
@@ -58,6 +64,8 @@ class FakeLocator:
 
     async def click(self, timeout=None):
         self.page.clicked = True
+        if self.selector in self.page.consent_buttons:
+            self.page.consent_clicked = self.selector
 
     async def press(self, value, timeout=None):
         self.page.pressed = value
@@ -76,6 +84,8 @@ class FakePage:
         self.clicked = False
         self.pressed = None
         self.mouse = FakeMouse()
+        self.consent_buttons = set()
+        self.consent_clicked = None
 
     async def goto(self, url, wait_until=None, timeout=None):
         self.url = getattr(self, "redirect_url", url)
@@ -266,3 +276,71 @@ async def test_browserbase_rejects_navigation_redirect_to_another_host(provider_
             [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com/")],
         )
     assert browser.closed is True
+
+@pytest.mark.asyncio
+async def test_browserbase_defaults_to_rejecting_optional_cookies_for_guest_sessions(provider_and_fakes):
+    provider, browser = provider_and_fakes
+    page = browser.contexts[0].pages[0]
+    page.consent_buttons.add("button#onetrust-reject-all-handler")
+
+    result = await provider.run_actions(
+        "user-1",
+        {"example.com"},
+        [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+    )
+
+    assert page.consent_clicked == "button#onetrust-reject-all-handler"
+    assert "rejected optional cookies" in result.actions[0].note
+
+
+@pytest.mark.asyncio
+async def test_browserbase_accepts_all_cookies_only_when_explicitly_selected(provider_and_fakes):
+    provider, browser = provider_and_fakes
+    page = browser.contexts[0].pages[0]
+    page.consent_buttons.add("button#onetrust-accept-btn-handler")
+
+    result = await provider.run_actions(
+        "user-1",
+        {"example.com"},
+        [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+        cookie_policy="accept_all",
+    )
+
+    assert page.consent_clicked == "button#onetrust-accept-btn-handler"
+    assert "user's explicit request" in result.actions[0].note
+
+
+@pytest.mark.asyncio
+async def test_browserbase_ask_cookie_policy_never_clicks_consent_banner(provider_and_fakes):
+    provider, browser = provider_and_fakes
+    page = browser.contexts[0].pages[0]
+    page.consent_buttons.update({
+        "button#onetrust-reject-all-handler",
+        "button#onetrust-accept-btn-handler",
+    })
+
+    result = await provider.run_actions(
+        "user-1",
+        {"example.com"},
+        [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+        cookie_policy="ask",
+    )
+
+    assert page.consent_clicked is None
+    assert "user choice is required" in result.actions[0].note
+
+
+@pytest.mark.asyncio
+async def test_browserbase_does_not_accept_all_when_reject_optional_is_unavailable(provider_and_fakes):
+    provider, browser = provider_and_fakes
+    page = browser.contexts[0].pages[0]
+    page.consent_buttons.add("button#onetrust-accept-btn-handler")
+
+    result = await provider.run_actions(
+        "user-1",
+        {"example.com"},
+        [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+    )
+
+    assert page.consent_clicked is None
+    assert "no optional cookies were accepted" in result.actions[0].note
