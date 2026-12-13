@@ -26,6 +26,23 @@ class _ApprovalGrant:
     consumed: bool = False
 
 
+def browser_action_digest(action: BrowserAction, signing_key: bytes) -> str:
+    """Return a keyed digest without persisting sensitive form values."""
+    if len(signing_key) < 32:
+        raise ValueError("Browser approval signing key must contain at least 32 bytes.")
+    payload = json.dumps(
+        {
+            "kind": str(getattr(action.kind, "value", action.kind)),
+            "url": action.url,
+            "selector": action.selector,
+            "value": action.value,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hmac.new(signing_key, payload, hashlib.sha256).hexdigest()
+
+
 class BrowserApprovalStore:
     def __init__(self, signing_key: bytes, ttl_seconds: int = DEFAULT_APPROVAL_TTL_SECONDS) -> None:
         if len(signing_key) < 32:
@@ -37,17 +54,7 @@ class BrowserApprovalStore:
         self._grants: dict[str, _ApprovalGrant] = {}
 
     def _digest(self, action: BrowserAction) -> str:
-        payload = json.dumps(
-            {
-                "kind": str(getattr(action.kind, "value", action.kind)),
-                "url": action.url,
-                "selector": action.selector,
-                "value": action.value,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        return hmac.new(self._key, payload, hashlib.sha256).hexdigest()
+        return browser_action_digest(action, self._key)
 
     def issue(
         self, user_id: str, session_id: str, action: BrowserAction, *, now: datetime | None = None
