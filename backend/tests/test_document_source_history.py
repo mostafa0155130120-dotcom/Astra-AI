@@ -40,9 +40,9 @@ class FakeDocumentDb:
 @pytest.mark.asyncio
 async def test_retrieve_document_context_returns_grouped_source_metadata(monkeypatch):
     chunks = [
-        (SimpleNamespace(id=11, page_number=2, content="First private excerpt"), 7, "guide.pdf", "pdf"),
-        (SimpleNamespace(id=12, page_number=3, content="Second private excerpt"), 7, "guide.pdf", "pdf"),
-        (SimpleNamespace(id=13, page_number=None, content="CSV row"), 9, "metrics.csv", "csv"),
+        (SimpleNamespace(id=11, document_id=7, page_number=2, content="First private excerpt"), "guide.pdf", "pdf"),
+        (SimpleNamespace(id=12, document_id=7, page_number=3, content="Second private excerpt"), "guide.pdf", "pdf"),
+        (SimpleNamespace(id=13, document_id=9, page_number=None, content="CSV row"), "metrics.csv", "csv"),
     ]
     monkeypatch.setattr(main_module, "rank_document_chunks", lambda items, query, **kwargs: items)
     context, sources = await main_module.retrieve_document_context(
@@ -68,7 +68,7 @@ async def test_retrieve_document_context_returns_grouped_source_metadata(monkeyp
 @pytest.mark.asyncio
 async def test_retrieve_document_context_has_no_sources_when_no_chunks_match(monkeypatch):
     chunks = [
-        (SimpleNamespace(id=21, page_number=1, content="irrelevant"), 7, "guide.pdf", "pdf"),
+        (SimpleNamespace(id=21, document_id=7, page_number=1, content="irrelevant"), "guide.pdf", "pdf"),
     ]
     monkeypatch.setattr(main_module, "rank_document_chunks", lambda items, query, **kwargs: [])
     context, sources = await main_module.retrieve_document_context(
@@ -86,29 +86,29 @@ async def test_document_source_history_is_owner_scoped_and_redacted():
             filename="guide.pdf",
             file_type="pdf",
             page_numbers=[2, 3],
-            chunks_used=2,
+            chunk_count=2,
             created_at="2026-12-13T12:00:00Z",
         )
     ]
     db = FakeDocumentDb(run=SimpleNamespace(id=55, user_id=31), sources=rows)
-    result = await main_module.get_agent_run_documents(55, db, SimpleNamespace(id=31))
+    result = await main_module.agent_run_document_sources(55, db, SimpleNamespace(id=31))
 
     assert result["run_id"] == 55
-    assert result["documents"] == [{
+    assert result["document_sources"] == [{
         "document_id": 7,
         "filename": "guide.pdf",
         "file_type": "pdf",
         "page_numbers": [2, 3],
-        "chunks_used": 2,
+        "chunk_count": 2,
         "created_at": "2026-12-13T12:00:00Z",
     }]
-    assert "content" not in result["documents"][0]
+    assert "content" not in result["document_sources"][0]
 
 
 @pytest.mark.asyncio
 async def test_document_source_history_hides_another_users_run():
     db = FakeDocumentDb(run=None)
     with pytest.raises(HTTPException) as error:
-        await main_module.get_agent_run_documents(55, db, SimpleNamespace(id=99))
+        await main_module.agent_run_document_sources(55, db, SimpleNamespace(id=99))
     assert error.value.status_code == 404
     assert db.scalars_calls == 0
