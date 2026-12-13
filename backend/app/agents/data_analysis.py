@@ -274,6 +274,8 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
         if any(_normalize_query(term) in normalized_query for term in terms):
             operation = candidate
             break
+    if operation is None and _top_n_request(query) is not None:
+        operation = "top"
     if operation is None:
         return ""
     records = [row for row in rows[1:] if any(str(value).strip() for value in row)]
