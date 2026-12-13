@@ -60,6 +60,7 @@ class BrowserRunRequest(BaseModel):
     session_id: int
     actions: list[BrowserActionPayload] = Field(min_length=1, max_length=20)
     approvals: list[BrowserApprovalBinding] = Field(default_factory=list, max_length=20)
+    cookie_policy: Literal["reject_optional", "accept_all", "ask"] = "reject_optional"
 
 
 def _approval_expired(created_at: datetime) -> bool:
@@ -288,6 +289,7 @@ async def run_browser_actions(
             set(session.allowed_domains or []),
             actions,
             approved_action_indexes=approved_indexes,
+            cookie_policy=payload.cookie_policy,
         )
     except BrowserProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
