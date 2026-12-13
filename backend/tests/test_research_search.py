@@ -32,3 +32,13 @@ def test_search_web_skips_empty_query(monkeypatch):
 
     monkeypatch.setattr(research, "_search_sync", should_not_run)
     assert asyncio.run(research.search_web("   ")) == []
+
+
+def test_should_search_web_for_freshness_requests():
+    assert research.should_search_web("What are the latest AI news?")
+    assert research.should_search_web("ابحث عن آخر أخبار الذكاء الاصطناعي")
+
+
+def test_should_not_search_web_for_general_explanations():
+    assert not research.should_search_web("Explain how a neural network works")
+    assert not research.should_search_web("اشرحلي يعني ايه RAG")
