@@ -12,7 +12,7 @@ from app.models import User, Conversation, Message, Memory, Task, AgentRun, User
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route
 from app.agents.tools import execute_native_agent
-from app.agents.retrieval import rank_document_chunks
+from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message
@@ -319,7 +319,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         "Mention the dataset filename and explain any limitations.\n\n" + csv_context
                     )
             if effective_agent in {"rag", "data_analyst"}:
-                context = await retrieve_document_context(db, user.id, payload.message)
+                retrieval_query = build_contextual_query(payload.message, history_rows)
+                context = await retrieve_document_context(db, user.id, retrieval_query)
                 if context:
                     agent_message += (
                         "\n\nUse only the following retrieved excerpts from this user's uploaded files as supporting evidence. "
