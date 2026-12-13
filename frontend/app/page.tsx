@@ -9,6 +9,7 @@ type GmailStatus = { connected: boolean; email: string | null };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
+type ConversationItem = { id: number; title: string; created_at: string };
 type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
 const agents = [
   { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
@@ -48,6 +49,9 @@ export default function Home() {
   const [toolHistoryNotice,setToolHistoryNotice] = useState("");
   const [conversationRuns,setConversationRuns] = useState<ConversationRun[]>([]);
   const [selectedRunId,setSelectedRunId] = useState<number | undefined>();
+  const [conversations,setConversations] = useState<ConversationItem[]>([]);
+  const [loadingConversationId,setLoadingConversationId] = useState<number | null>(null);
+  const [conversationNotice,setConversationNotice] = useState("");
   const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
@@ -63,6 +67,19 @@ export default function Home() {
   const [gmailBusy,setGmailBusy] = useState(false);
   const [gmailNotice,setGmailNotice] = useState("");
   const [gmailApproval,setGmailApproval] = useState<GmailApproval | null>(null);
+
+  async function refreshConversations(accessToken: string) {
+    try {
+      const res = await fetch("/api/conversations", {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      if (!res.ok) throw new Error("Could not load conversations");
+      setConversations(await readApiResponse<ConversationItem[]>(res));
+      setConversationNotice("");
+    } catch {
+      setConversationNotice("تعذر تحميل المحادثات السابقة.");
+    }
+  }
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
@@ -96,6 +113,7 @@ export default function Home() {
             setToken(savedToken);
             if (active) {
               await refreshWorkspace(savedToken);
+              await refreshConversations(savedToken);
               await restoreActiveConversation(savedToken);
             }
             return;
@@ -109,6 +127,7 @@ export default function Home() {
         sessionStorage.setItem("astra_guest_token", data.access_token);
         setToken(data.access_token);
         await refreshWorkspace(data.access_token);
+        await refreshConversations(data.access_token);
         await restoreActiveConversation(data.access_token);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Could not start Astra");
@@ -201,6 +220,7 @@ export default function Home() {
       sessionStorage.setItem("astra_guest_token", data.access_token);
       setToken(data.access_token);
       await refreshWorkspace(data.access_token);
+      await refreshConversations(data.access_token);
       await restoreActiveConversation(data.access_token);
     } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
     finally { setBusy(false); }
@@ -333,6 +353,57 @@ export default function Home() {
     }
   }
 
+  async function openConversation(id: number) {
+    if (!token || busy || loadingConversationId === id) return;
+    setLoadingConversationId(id);
+    setError("");
+    setToolHistory(null);
+    setToolHistoryNotice("");
+    try {
+      const headers = { Authorization: "Bearer " + token };
+      const [messagesRes, runsRes] = await Promise.all([
+        fetch("/api/conversations/" + id + "/messages", { headers }),
+        fetch("/api/conversations/" + id + "/agent-runs", { headers }),
+      ]);
+      if (messagesRes.status === 404 || runsRes.status === 404) {
+        throw new Error("المحادثة غير موجودة أو لا تملك صلاحية الوصول إليها.");
+      }
+      const [messageRows, runs] = await Promise.all([
+        readApiResponse<Message[]>(messagesRes),
+        readApiResponse<ConversationRun[]>(runsRes),
+      ]);
+      if (!messagesRes.ok || !runsRes.ok) throw new Error("تعذر تحميل المحادثة.");
+      setConversationId(id);
+      sessionStorage.setItem("astra_active_conversation_id", String(id));
+      setMessages(messageRows.map(item => ({ role: item.role, content: item.content })));
+      setConversationRuns(runs);
+      const latestRun = runs[0];
+      setSelectedRunId(latestRun?.run_id);
+      if (latestRun) {
+        await loadToolExecutionHistory(latestRun.run_id, token);
+      } else {
+        setToolHistory(null);
+        setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر فتح المحادثة.");
+    } finally {
+      setLoadingConversationId(null);
+    }
+  }
+
+  function startNewConversation() {
+    if (busy || loadingConversationId !== null) return;
+    sessionStorage.removeItem("astra_active_conversation_id");
+    setConversationId(undefined);
+    setMessages([]);
+    setConversationRuns([]);
+    setSelectedRunId(undefined);
+    setToolHistory(null);
+    setToolHistoryNotice("");
+    setError("");
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault(); if(!input.trim() || busy) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
@@ -345,6 +416,7 @@ export default function Home() {
         if (Number.isSafeInteger(failedConversationId) && failedConversationId > 0) {
           setConversationId(failedConversationId);
           sessionStorage.setItem("astra_active_conversation_id", String(failedConversationId));
+          await refreshConversations(token);
         }
         if (Number.isSafeInteger(failedConversationId) && failedConversationId > 0 && Number.isSafeInteger(failedRunId) && failedRunId > 0) {
           const runsRes = await fetch("/api/conversations/" + failedConversationId + "/agent-runs", {
@@ -380,6 +452,7 @@ export default function Home() {
       }
       setConversationId(data.conversation_id);
       sessionStorage.setItem("astra_active_conversation_id", String(data.conversation_id));
+      await refreshConversations(token);
       setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
@@ -392,7 +465,21 @@ export default function Home() {
     <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
-      <aside className="sidebar"><div className="side-label">CHOOSE YOUR AGENT</div>{agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}<div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div></aside>
+      <aside className="sidebar">
+        <div className="side-label">CHOOSE YOUR AGENT</div>
+        {agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}
+        <div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div>
+        <div className="conversation-panel">
+          <div className="conversation-panel-heading"><span>YOUR CHATS</span><button type="button" onClick={startNewConversation} disabled={busy || loadingConversationId !== null}>＋ New</button></div>
+          <div className="conversation-list">
+            {conversations.length === 0 ? <p className="conversation-empty">No conversations yet.</p> : conversations.map(item=><button type="button" key={item.id} title={item.title} disabled={busy || loadingConversationId !== null} aria-current={conversationId===item.id?"page":undefined} className={"conversation-item "+(conversationId===item.id?"active":"")} onClick={()=>openConversation(item.id)}>
+              <span>{item.title || "New conversation"}</span>
+              {loadingConversationId===item.id && <small>Loading…</small>}
+            </button>)}
+          </div>
+          {conversationNotice && <p className="conversation-empty" role="status">{conversationNotice}</p>}
+        </div>
+      </aside>
       <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
         <form onSubmit={authenticate} style={{display:"flex",gap:8,flexWrap:"wrap",padding:"10px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
           <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" aria-label="Email" required style={{minWidth:150,flex:"1 1 150px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
