@@ -22,6 +22,7 @@ import csv
 import json
 from pypdf import PdfReader
 from docx import Document as DocxDocument
+from openpyxl import load_workbook
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +85,8 @@ async def me(user: User = Depends(current_user)):
 async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     filename = Path(file.filename or "upload").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".pdf", ".txt", ".docx", ".csv"}:
-        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV")
+    if suffix not in {".pdf", ".txt", ".docx", ".csv", ".xlsx"}:
+        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV, XLSX")
     raw = await file.read()
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
@@ -106,6 +107,14 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
             if not rows:
                 raise HTTPException(status_code=400, detail="The CSV file is empty.")
             pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
+        elif suffix == ".xlsx":
+            workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+            worksheet = workbook.active
+            rows = [[("" if value is None else str(value)) for value in row] for row in worksheet.iter_rows(values_only=True)]
+            workbook.close()
+            if not rows:
+                raise HTTPException(status_code=400, detail="The XLSX workbook is empty.")
+            pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
         else:
             pages = [(None, raw.decode("utf-8-sig"))]
     except HTTPException:
@@ -114,7 +123,7 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
         raise HTTPException(status_code=400, detail="Could not read this file. Check that it is a valid, text-based document.")
     chunks = []
     for page_no, page_text in pages:
-        if suffix == ".csv":
+        if suffix in {".csv", ".xlsx"}:
             chunks.extend((page_no, row) for row in page_text.splitlines() if row.strip())
             continue
         cleaned = " ".join(page_text.split())
@@ -181,7 +190,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
     excerpts = []
     for item in selected:
         content = item["content"]
-        if item["file_type"] == "csv":
+        if item["file_type"] in {"csv", "xlsx"}:
             try:
                 values = json.loads(content)
                 if isinstance(values, list):
@@ -199,7 +208,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
 async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
     documents = await db.scalars(
         select(UserDocument)
-        .where(UserDocument.user_id == user_id, UserDocument.file_type == "csv")
+        .where(UserDocument.user_id == user_id, UserDocument.file_type.in_(["csv", "xlsx"]))
         .order_by(UserDocument.created_at.desc())
     )
     datasets = []
@@ -273,7 +282,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         )
                     else:
                         agent_message += (
-                            "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, or CSV file first."
+                            "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, CSV, or XLSX file first."
                         )
             result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent})
             answer = result.get("response", "I could not generate a response.")
