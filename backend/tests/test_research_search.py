@@ -18,7 +18,10 @@ def test_parse_google_news_rss():
     assert "Short summary" in results[0]["body"]
 
 
-async def test_news_search_uses_rss_fallback_when_ddgs_fails(monkeypatch):
+async def test_search_uses_rss_fallback_when_ddgs_fails(monkeypatch):
+    async def fail_to_thread(*args, **kwargs):
+        raise RuntimeError("simulated DDGS outage")
+
     async def fake_rss(query):
         assert query == "latest AI research"
         return [{
@@ -30,7 +33,15 @@ async def test_news_search_uses_rss_fallback_when_ddgs_fails(monkeypatch):
             "search_provider": "Google News RSS (fallback)",
         }]
 
+    monkeypatch.setattr(web_tools.asyncio, "to_thread", fail_to_thread)
     monkeypatch.setattr(web_tools, "_search_google_news_rss", fake_rss)
-    results = await web_tools._search_web("latest AI research", news=True)
+    results = await web_tools._search_web("latest AI research", news=False)
     assert len(results) == 1
     assert results[0]["search_provider"] == "Google News RSS (fallback)"
+
+
+def test_fallback_queries_extract_named_items():
+    queries = web_tools._fallback_search_queries(
+        "For each development (Amazon Ergo, Google MedGemma 2, and GPT-6.3 Astra): verify it"
+    )
+    assert queries == ["Amazon Ergo", "Google MedGemma 2", "GPT-6.3 Astra"]
