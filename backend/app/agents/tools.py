@@ -29,7 +29,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
     lowered = text.lower()
 
     if agent == "task":
-        if any(k in lowered for k in ["list tasks", "show tasks", "my tasks", "مهامي", "اعرض المهام", "كل المهام", "قائمة المهام"]):
+        if ("task" in lowered and any(k in lowered for k in ["list", "show", "display", "my", "pending", "completed", "all"])) or any(k in lowered for k in ["مهامي", "اعرض المهام", "كل المهام", "قائمة المهام"]):
             query = select(Task).where(Task.user_id == user_id).order_by(Task.created_at.desc()).limit(50)
             if any(k in lowered for k in ["pending", "incomplete", "غير المنجزة", "المعلقة"]):
                 query = query.where(Task.status != "completed")
@@ -90,7 +90,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
         )
 
     if agent == "memory":
-        if any(k in lowered for k in ["list memories", "show memories", "what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
+        if ("memori" in lowered and any(k in lowered for k in ["list", "show", "display", "all", "saved"])) or any(k in lowered for k in ["what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
             rows = await db.scalars(select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50))
             memories = list(rows)
             if not memories:
