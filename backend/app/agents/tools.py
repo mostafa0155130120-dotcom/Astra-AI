@@ -90,7 +90,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
         )
 
     if agent == "memory":
-        if ("memori" in lowered and any(k in lowered for k in ["list", "show", "display", "all", "saved"])) or any(k in lowered for k in ["what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
+        if (("memori" in lowered or "memory" in lowered) and any(k in lowered for k in ["list", "show", "display", "all", "saved"])) or any(k in lowered for k in ["what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
             rows = await db.scalars(select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50))
             memories = list(rows)
             if not memories:
