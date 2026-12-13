@@ -726,7 +726,10 @@ async def backfill_document_embeddings(
     bounded_batch = max(1, min(batch_size, 64))
     rows = await db.scalars(
         select(DocumentChunk)
-        .where(DocumentChunk.user_id == user.id, DocumentChunk.embedding.is_(None))
+        .where(
+            DocumentChunk.user_id == user.id,
+            or_(DocumentChunk.embedding.is_(None), DocumentChunk.embedding_model != settings.embedding_model),
+        )
         .order_by(DocumentChunk.id.asc())
         .limit(bounded_batch)
     )
@@ -743,7 +746,7 @@ async def backfill_document_embeddings(
     remaining = await db.scalar(
         select(func.count(DocumentChunk.id)).where(
             DocumentChunk.user_id == user.id,
-            DocumentChunk.embedding.is_(None),
+            or_(DocumentChunk.embedding.is_(None), DocumentChunk.embedding_model != settings.embedding_model),
         )
     )
     return {"processed": len(chunks_to_embed), "remaining": int(remaining or 0), "embedding_model": settings.embedding_model}
