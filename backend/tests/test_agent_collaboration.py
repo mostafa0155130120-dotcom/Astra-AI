@@ -173,3 +173,36 @@ def test_research_quality_summary_reports_provenance_without_truth_score():
         "snippet_only": 2,
         "https_urls": 2,
     }
+
+
+
+def test_research_citation_verifier_accepts_only_retrieved_source_ids_and_urls():
+    from app.agents.graph import validate_research_citations
+
+    sources = [
+        {"url": "https://trusted.example/article", "status": "page_fetched"},
+        {"url": "https://other.example/report", "status": "snippet_only"},
+    ]
+    valid = validate_research_citations(
+        "Claim supported by [S1] and [S2]: https://trusted.example/article",
+        sources,
+    )
+    assert valid == {
+        "status": "passed",
+        "sources_checked": 2,
+        "citations_found": 2,
+        "invalid_citations": [],
+        "unverified_urls": [],
+    }
+
+
+def test_research_citation_verifier_flags_unknown_citations_and_urls():
+    from app.agents.graph import validate_research_citations
+
+    result = validate_research_citations(
+        "Unsupported [S3] https://invented.example/fake",
+        [{"url": "https://trusted.example/article"}],
+    )
+    assert result["status"] == "warning"
+    assert result["invalid_citations"] == ["[S3]"]
+    assert result["unverified_urls"] == ["https://invented.example/fake"]
