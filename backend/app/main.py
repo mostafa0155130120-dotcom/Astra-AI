@@ -11,7 +11,7 @@ from app.dependencies import current_user
 from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
-from app.agents.tools import execute_native_agent
+from app.agents.tools import execute_native_agent, should_persist_task_plan
 from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.data_analysis import build_csv_analysis_context
@@ -312,6 +312,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         workflow_trace = []
         workflow_status = "completed"
         quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "snippet_only_citations": [], "unverified_urls": []}
+        task_creation = {"status": "not_requested", "created_count": 0, "tasks": []}
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
@@ -371,11 +372,32 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             workflow_trace = result.get("workflow_trace", [])
             workflow_status = result.get("workflow_status", "completed")
             quality_checks = result.get("quality_checks", quality_checks)
+            task_items = result.get("task_items", [])
+            if "task" in agents_used and should_persist_task_plan(payload.message):
+                created = []
+                for description in task_items[:10]:
+                    item = Task(user_id=user.id, description=description, priority=3)
+                    db.add(item)
+                    created.append(item)
+                if created:
+                    await db.flush()
+                    task_creation = {
+                        "status": "created",
+                        "created_count": len(created),
+                        "tasks": [
+                            {"id": item.id, "description": item.description, "priority": item.priority}
+                            for item in created
+                        ],
+                    }
+                    answer += "\\n\\nI also saved these items to your task list automatically."
+                else:
+                    task_creation = {"status": "no_tasks_extracted", "created_count": 0, "tasks": []}
+                    answer += "\\n\\nI couldn't safely extract structured tasks to save, so nothing was added to your task list."
         run.status = "completed"
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
-        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"response":answer}
+        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"response":answer}
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
