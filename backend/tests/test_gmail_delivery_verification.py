@@ -275,3 +275,53 @@ def test_persist_tool_execution_logs_skips_incomplete_trace_entries():
     )
     assert rows == []
     assert db.rows == []
+
+
+@pytest.mark.asyncio
+async def test_tool_execution_history_is_scoped_to_the_authenticated_run_owner():
+    from app.main import get_agent_tool_executions
+
+    run = SimpleNamespace(id=91, user_id=8, status="completed")
+    record = SimpleNamespace(
+        id=4,
+        tool="task.create",
+        operation="create",
+        status="completed",
+        verified=True,
+        attempts=1,
+        details={"result_count": 1},
+        created_at=datetime.now(timezone.utc),
+    )
+
+    class ScalarRows:
+        def __iter__(self):
+            return iter([record])
+
+    class HistoryDb:
+        async def scalar(self, statement):
+            return run
+
+        async def scalars(self, statement):
+            return ScalarRows()
+
+    result = await get_agent_tool_executions(91, HistoryDb(), SimpleNamespace(id=8))
+    assert result["run_id"] == 91
+    assert result["status"] == "completed"
+    assert result["tool_executions"][0]["tool"] == "task.create"
+    assert result["tool_executions"][0]["verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_tool_execution_history_returns_not_found_for_another_users_run():
+    from app.main import get_agent_tool_executions
+
+    class MissingRunDb:
+        async def scalar(self, statement):
+            return None
+
+        async def scalars(self, statement):
+            raise AssertionError("Must not query logs for a run the user does not own.")
+
+    with pytest.raises(HTTPException) as error:
+        await get_agent_tool_executions(91, MissingRunDb(), SimpleNamespace(id=999))
+    assert error.value.status_code == 404
