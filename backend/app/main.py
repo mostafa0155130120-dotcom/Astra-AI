@@ -34,7 +34,11 @@ async def localize_native_response(user_message: str, action_result: str) -> str
         f"User message:\n{user_message}\n\n"
         f"Confirmed action result:\n{action_result}"
     )
-    localized = await generate_text(prompt)
+    try:
+        localized = await generate_text(prompt)
+    except Exception:
+        logger.exception("Could not localize native agent response; returning confirmed action result")
+        return action_result
     if localized.startswith("Astra AI is running, but no LLM provider key is configured"):
         return action_result
     return localized
