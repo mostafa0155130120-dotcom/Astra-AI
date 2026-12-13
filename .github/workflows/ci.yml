@@ -23,5 +23,10 @@ jobs:
         with:
           node-version: "20"
       - run: cd frontend && npm install
+      - name: Report frontend dependency advisories
+        run: |
+          cd frontend
+          npm audit --json > /tmp/astra-npm-audit.json || true
+          node -e 'const a=require("/tmp/astra-npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities || {})) console.log(JSON.stringify({name,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==="string"?x:{title:x.title,url:x.url,range:x.range})}));'
       - run: cd frontend && npx tsc --noEmit
       - run: cd frontend && npm run build
