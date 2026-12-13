@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import inspect, select, text, or_
+from sqlalchemy import inspect, select, text, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
@@ -15,6 +15,7 @@ from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
 from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import rank_document_chunks, build_contextual_query
+from app.agents.embeddings import embed_texts, embeddings_enabled
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired
@@ -61,6 +62,14 @@ def _ensure_agent_run_conversation_column(sync_connection):
         "CREATE INDEX IF NOT EXISTS ix_agent_runs_conversation_id "
         "ON agent_runs (conversation_id)"
     ))
+
+    document_inspector = inspect(sync_connection)
+    if document_inspector.has_table("document_chunks"):
+        chunk_columns = {column["name"] for column in document_inspector.get_columns("document_chunks")}
+        if "embedding" not in chunk_columns:
+            sync_connection.execute(text("ALTER TABLE document_chunks ADD COLUMN embedding JSON"))
+        if "embedding_model" not in chunk_columns:
+            sync_connection.execute(text("ALTER TABLE document_chunks ADD COLUMN embedding_model VARCHAR(100)"))
 
     source_inspector = inspect(sync_connection)
     if source_inspector.has_table("agent_run_document_sources"):
@@ -469,13 +478,29 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
                 chunks.append((page_no, piece))
     if not chunks:
         raise HTTPException(status_code=400, detail="No readable text found. Scanned PDFs need OCR before upload.")
+    vectors = await embed_texts([content for _, content in chunks], task_type="RETRIEVAL_DOCUMENT")
     doc = UserDocument(user_id=user.id, filename=filename, file_type=suffix[1:], chunk_count=len(chunks))
     db.add(doc)
     await db.flush()
-    for page_no, content in chunks:
-        db.add(DocumentChunk(document_id=doc.id, user_id=user.id, page_number=page_no, content=content))
+    for index, (page_no, content) in enumerate(chunks):
+        vector = vectors[index] if vectors else None
+        db.add(DocumentChunk(
+            document_id=doc.id,
+            user_id=user.id,
+            page_number=page_no,
+            content=content,
+            embedding=vector,
+            embedding_model=settings.embedding_model if vector else None,
+        ))
     await db.commit()
-    return {"id": doc.id, "filename": filename, "file_type": doc.file_type, "chunk_count": len(chunks), "message": "Document indexed successfully"}
+    return {
+        "id": doc.id,
+        "filename": filename,
+        "file_type": doc.file_type,
+        "chunk_count": len(chunks),
+        "embedding_status": "indexed" if vectors else "pending_lexical_fallback",
+        "message": "Document indexed successfully",
+    }
 
 @app.get("/documents")
 async def list_documents(
@@ -686,6 +711,42 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), 
     await db.commit()
     return {"deleted": True}
 
+
+@app.post("/documents/embeddings/backfill")
+async def backfill_document_embeddings(
+    batch_size: int = 64,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Generate missing embeddings only for the authenticated user's chunks."""
+    if not embeddings_enabled():
+        raise HTTPException(status_code=503, detail="Dense retrieval is not configured; lexical retrieval remains available")
+    bounded_batch = max(1, min(batch_size, 64))
+    rows = await db.scalars(
+        select(DocumentChunk)
+        .where(DocumentChunk.user_id == user.id, DocumentChunk.embedding.is_(None))
+        .order_by(DocumentChunk.id.asc())
+        .limit(bounded_batch)
+    )
+    chunks_to_embed = list(rows)
+    if not chunks_to_embed:
+        return {"processed": 0, "remaining": 0, "embedding_model": settings.embedding_model}
+    vectors = await embed_texts([chunk.content for chunk in chunks_to_embed], task_type="RETRIEVAL_DOCUMENT")
+    if vectors is None:
+        raise HTTPException(status_code=503, detail="Embedding provider unavailable; no chunks were modified")
+    for chunk, vector in zip(chunks_to_embed, vectors):
+        chunk.embedding = vector
+        chunk.embedding_model = settings.embedding_model
+    await db.commit()
+    remaining = await db.scalar(
+        select(func.count(DocumentChunk.id)).where(
+            DocumentChunk.user_id == user.id,
+            DocumentChunk.embedding.is_(None),
+        )
+    )
+    return {"processed": len(chunks_to_embed), "remaining": int(remaining or 0), "embedding_model": settings.embedding_model}
+
+
 async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, run_id: int | None = None):
     result = await db.execute(
         select(DocumentChunk, UserDocument.filename, UserDocument.file_type)
@@ -702,12 +763,16 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": file_type,
             "page_number": chunk.page_number,
             "content": chunk.content,
+            "embedding": chunk.embedding,
+            "embedding_model": chunk.embedding_model,
         }
         for chunk, filename, file_type in result.all()
     ]
     if not chunks:
         return "", []
 
+    query_vectors = await embed_texts([query], task_type="RETRIEVAL_QUERY")
+    query_embedding = query_vectors[0] if query_vectors else None
     summary_request = any(
         term in query.lower()
         for term in ["summarize", "summary", "لخص", "تلخيص", "ملخص"]
@@ -717,6 +782,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         query,
         limit=12 if summary_request else 6,
         include_all=summary_request,
+        query_embedding=query_embedding,
+        embedding_model=settings.embedding_model,
     )
     if run_id is not None and selected:
         grouped_uses = {}
