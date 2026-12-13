@@ -271,6 +271,20 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         conversation = Conversation(user_id=user.id, title=payload.message[:80])
         db.add(conversation)
         await db.flush()
+    history_rows = []
+    if payload.conversation_id:
+        previous_messages = await db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation.id)
+            .order_by(Message.id.desc())
+            .limit(12)
+        )
+        history_rows = [
+            {"role": item.role, "content": item.content}
+            for item in reversed(list(previous_messages))
+            if item.role in {"user", "assistant"}
+        ]
+
     run = AgentRun(user_id=user.id, agent="supervisor", status="running", input_text=payload.message)
     db.add(run)
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
@@ -320,7 +334,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         agent_message += (
                             "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, CSV, or XLSX file first."
                         )
-            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent})
+            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"conversation_history":history_rows,"selected_agent":effective_agent})
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
         run.status = "completed"
