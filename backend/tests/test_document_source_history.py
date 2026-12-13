@@ -87,6 +87,7 @@ async def test_document_source_history_is_owner_scoped_and_redacted():
             file_type="pdf",
             page_numbers=[2, 3],
             chunk_count=2,
+            retrieval_details=[{"chunk_id": 11, "retrieval_reason": "Matched 2 of 3 query terms"}],
             created_at="2026-12-13T12:00:00Z",
         )
     ]
@@ -100,6 +101,7 @@ async def test_document_source_history_is_owner_scoped_and_redacted():
         "file_type": "pdf",
         "page_numbers": [2, 3],
         "chunk_count": 2,
+        "retrieval_details": [{"chunk_id": 11, "retrieval_reason": "Matched 2 of 3 query terms"}],
         "created_at": "2026-12-13T12:00:00Z",
     }]
     assert "content" not in result["document_sources"][0]
@@ -193,3 +195,45 @@ async def test_document_preview_hides_another_users_document():
         await main_module.preview_document_chunks(7, "", 0, 50, db, SimpleNamespace(id=99))
     assert error.value.status_code == 404
     assert "user_documents.user_id" in str(db.statement)
+
+
+
+@pytest.mark.asyncio
+async def test_retrieve_document_context_persists_explanations_without_chunk_text(monkeypatch):
+    chunks = [
+        (SimpleNamespace(id=11, document_id=7, page_number=2, content="Confidential source excerpt"), "guide.pdf", "pdf"),
+    ]
+    selected = [{
+        "document_id": 7,
+        "chunk_id": 11,
+        "filename": "guide.pdf",
+        "file_type": "pdf",
+        "page_number": 2,
+        "content": "Confidential source excerpt",
+        "retrieval_score": 0.03,
+        "rerank_score": 0.82,
+        "retrieval_method": "hybrid_bm25_tfidf_rrf_rerank_mmr",
+        "retrieval_reason": "Matched 3 of 4 query terms; reranked using BM25, TF-IDF, and query coverage.",
+        "score_components": {"bm25": 0.8, "tfidf_cosine": 0.7, "query_term_coverage": 0.75, "exact_phrase_match": False},
+    }]
+    monkeypatch.setattr(main_module, "rank_document_chunks", lambda items, query, **kwargs: selected)
+
+    class PersistDb(FakeDocumentDb):
+        def __init__(self):
+            super().__init__(chunks=chunks)
+            self.added = []
+
+        def add(self, row):
+            self.added.append(row)
+
+    db = PersistDb()
+    context, sources = await main_module.retrieve_document_context(db, 31, "retrieval query", run_id=55)
+
+    assert "Confidential source excerpt" in context
+    assert sources[0]["retrieval_details"][0]["retrieval_reason"].startswith("Matched 3 of 4")
+    assert len(db.added) == 1
+    detail = db.added[0].retrieval_details[0]
+    assert detail["chunk_id"] == 11
+    assert detail["rerank_score"] == 0.82
+    assert "content" not in detail
+    assert "Confidential source excerpt" not in str(detail)
