@@ -207,7 +207,7 @@ def _extract_page(url: str) -> dict[str, str]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("The webpage fetch deadline expired.")
-        if connection.sock is not None:
+        if getattr(connection, "sock", None) is not None:
             connection.sock.settimeout(remaining)
         raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
