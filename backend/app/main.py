@@ -607,8 +607,8 @@ async def prepare_email_approval_from_agent(message: str, draft: str, user_id: i
         "body": approval.payload["body"],
     }
 
-async def _mark_agent_run_failed(db: AsyncSession, run_id: int, user_id: int) -> None:
-    """Persist a terminal failure state after the chat transaction is rolled back."""
+async def _mark_agent_run_failed(db: AsyncSession, run_id: int, user_id: int, trace: list[dict] | None = None) -> None:
+    """Persist terminal failure state and safe tool history after the chat transaction is rolled back."""
     failed_run = await db.scalar(
         select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id)
     )
@@ -616,6 +616,8 @@ async def _mark_agent_run_failed(db: AsyncSession, run_id: int, user_id: int) ->
         return
     failed_run.status = "failed"
     failed_run.output_text = "Agent execution failed. See server logs for diagnostics."
+    if trace:
+        _persist_tool_execution_logs(db, user_id, run_id, trace)
     await db.commit()
 
 
@@ -718,6 +720,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
     await db.commit()
     run_id = run.id
+    tool_trace: list[dict] = []
     try:
         agent_message = payload.message
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
@@ -728,7 +731,6 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         workflow_status = "completed"
         quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "snippet_only_citations": [], "unverified_urls": []}
         task_creation = {"status": "not_requested", "created_count": 0, "tasks": []}
-        tool_trace = []
         email_approval = None
         native_answer = await execute_native_agent(
             effective_agent, payload.message, user.id, db, trace=tool_trace
@@ -886,7 +888,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         logger.exception("Astra chat request failed")
         await db.rollback()
         try:
-            await _mark_agent_run_failed(db, run_id, user.id)
+            await _mark_agent_run_failed(db, run_id, user.id, tool_trace)
         except Exception:
             logger.exception("Could not persist terminal AgentRun failure state")
             await db.rollback()
