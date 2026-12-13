@@ -50,7 +50,12 @@ class BrowserbaseLiveLoginProvider:
             if not isinstance(session, dict):
                 raise BrowserProviderError("Browserbase returned an invalid login session.")
             session_id = session.get("id")
-            if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
+            if (
+                not isinstance(session_id, str)
+                or not session_id
+                or len(session_id) > 200
+                or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in session_id)
+            ):
                 raise BrowserProviderError("Browserbase returned an invalid login session ID.")
             try:
                 debug_response = await client.get(
@@ -72,7 +77,10 @@ class BrowserbaseLiveLoginProvider:
                     raise BrowserProviderError("Browserbase returned an unsafe Live View URL.")
                 return session_id, live_url
             except Exception:
-                await self.release_session(session_id)
+                try:
+                    await self.release_session(session_id)
+                except Exception:
+                    pass
                 raise
 
     async def release_session(self, session_id: str) -> None:
