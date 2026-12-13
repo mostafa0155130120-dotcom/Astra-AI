@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.browser_api import _context_fernet, _decrypt_context_id, _require_provider
+from cryptography.fernet import Fernet, InvalidToken
 from app.agents.browserbase_live_login import BrowserbaseLiveLoginProvider
 from app.core.config import settings
 from app.db import get_db
@@ -16,6 +16,28 @@ router = APIRouter()
 LOGIN_SESSION_SECONDS = 300
 LIVE_VIEW_TTL_SECONDS = 240
 CONTEXT_SYNC_GRACE_SECONDS = 10
+
+
+def _context_fernet() -> Fernet:
+    key = settings.integration_encryption_key
+    if not key:
+        raise HTTPException(status_code=503, detail="Browser Context encryption is not configured.")
+    try:
+        return Fernet(key.encode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Browser Context encryption key is invalid.") from exc
+
+
+def _decrypt_context_id(record: BrowserContextRecord) -> str:
+    try:
+        return _context_fernet().decrypt(record.encrypted_context_id.encode("utf-8")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=503, detail="Stored Browser Context could not be decrypted.") from exc
+
+
+def _require_provider():
+    if not (settings.browserbase_enabled and settings.browserbase_api_key and settings.browserbase_project_id):
+        raise HTTPException(status_code=503, detail="Cloud browser execution is not configured.")
 
 
 def _provider() -> BrowserbaseLiveLoginProvider:
@@ -32,7 +54,7 @@ def _decrypt_session_id(lease: BrowserContextLoginLease) -> str:
         raise HTTPException(status_code=503, detail="The active sign-in session is unavailable.")
     try:
         return _context_fernet().decrypt(lease.encrypted_session_id.encode("utf-8")).decode("utf-8")
-    except Exception as exc:
+    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=503, detail="The active sign-in session could not be decrypted.") from exc
 
 
