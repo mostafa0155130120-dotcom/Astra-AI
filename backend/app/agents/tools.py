@@ -204,7 +204,7 @@ def should_persist_task_plan(message: str) -> bool:
 
     # A phrase match alone is not consent: reject negations and deliberative questions.
     negative_patterns = (
-        r"\b(?:do not|don't|dont|never|should not|shouldn't|must not|mustn't|avoid|without|no need to)\b.{0,80}\b(?:create|add|make|save|turn|convert)\b.{0,40}\b(?:tasks?|to-?dos?)\b",
+        r"\b(?:do not|don't|dont|never|should not|shouldn't|must not|mustn't|avoid|without|no need to|not to)\b.{0,80}\b(?:creat(?:e|ing)|add(?:ing)?|mak(?:e|ing)|sav(?:e|ing)|turn(?:ing)?|convert(?:ing)?)\b.{0,40}\b(?:tasks?|to-?dos?)\b",
         r"\b(?:should|could|would)\s+i\b.{0,50}\b(?:create|add|make|save)\b.{0,30}\b(?:tasks?|to-?dos?)\b",
         r"(?:متعملش|ماتعملش|ما تعملش|لا تعمل|لا تضف|متضيفش|ماتضيفش|مش عايزك?|مش محتاج|بدون).{0,60}(?:مهام|المهام|تاسك|تاسكات)",
         r"هل.{0,35}(?:اعمل|أعمل|اضيف|أضيف|اسجل|أسجل).{0,25}(?:مهام|المهام|تاسك|تاسكات)",
