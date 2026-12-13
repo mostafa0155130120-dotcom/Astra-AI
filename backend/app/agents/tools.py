@@ -17,6 +17,26 @@ def _localized(message: str, arabic: str, english: str) -> str:
             "لسه مفيش معلومات محفوظة.": "Lessa mafesh ma3lomat mahfoza.",
             "المعلومات المحفوظة:": "El ma3lomat el mahfoza:",
         }
+        if english.startswith("I could not find task #"):
+            return english.replace("I could not find task #", "Mala2etsh task #").replace(" in this workspace.", " fel workspace da.")
+        if english.startswith("Task #") and " completed: " in english:
+            return english.replace(" completed: ", " et3amal: ")
+        if english.startswith("Task #") and " was deleted." in english:
+            return english.replace(" was deleted.", " etmasa7.")
+        if english.startswith("Task created. ID #"):
+            return english.replace("Task created. ID #", "El task et3amal! ID #").replace(" (priority ", " (el awlaweya ")
+        if english.startswith("Please add a description"):
+            return "Ektb wasf el task ba3d 'add task'."
+        if english.startswith("I could not find saved memory #"):
+            return english.replace("I could not find saved memory #", "Mala2etsh memory #")
+        if english.startswith("Memory #") and " was deleted " in english:
+            return english.replace(" was deleted from this workspace.", " etmasa7et men el workspace.")
+        if english.startswith("Saved this memory in your workspace"):
+            return english.replace("Saved this memory in your workspace as", "7afezt el memory fel workspace b raqam")
+        if english.startswith("I could not find a saved memory"):
+            return "Mala2etsh memory mahfoza related be so2alak. Momken te2olly 'eftaker en ...' 3ashan a7fazha."
+        if english.startswith("Please provide the information"):
+            return "Ektb el ma3loma elli 3ayezni a7fazha."
         return franco.get(arabic, english)
     return english
 
