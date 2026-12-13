@@ -41,9 +41,10 @@ def test_collect_research_sources_fetches_diverse_domains_and_marks_snippets(mon
     ]
     assert sources[0]["status"] == "page_fetched"
     assert sources[0]["title"] == "Fetched One"
-    assert sources[1]["status"] == "page_fetched"
-    assert sources[2]["status"] == "snippet_only"
+    assert sources[1]["status"] == "snippet_only"
+    assert sources[2]["status"] == "page_fetched"
     assert sources[3]["status"] == "snippet_only"
+    assert sources[4]["status"] == "snippet_only"
     assert "Primary page evidence." == sources[0]["content"]
 
 
