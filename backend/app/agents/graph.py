@@ -66,6 +66,41 @@ def build_collaboration_plan(message: str) -> list[str]:
         return ["rag", "task"]
     if code_intent and task_intent:
         return ["coding", "task"]
+    # General collaboration: combine independently detected specialist intents
+    # only when the user explicitly connects the work into one workflow.
+    collaboration_joiners = (
+        " and then ", " then ", " and also ", " also ", " plus ",
+        " وبعدين ", " ثم ", " وكمان ", " كمان ", " وبعدها ", " مع بعض ",
+    )
+    normalized = f" {text.strip()} "
+    has_joiner = any(joiner in normalized for joiner in collaboration_joiners)
+    if has_joiner:
+        detected = {
+            agent: sum(1 for keyword in keywords if _matches_intent(text, keyword))
+            for agent, keywords in _AGENT_KEYWORDS.items()
+        }
+        # Memory reads are already shared with every specialist as private context;
+        # memory writes remain on the direct, explicit-intent path.
+        eligible = {
+            agent: score for agent, score in detected.items()
+            if score > 0 and agent != "memory"
+        }
+        if len(eligible) >= 2:
+            order = ["browser", "research", "rag", "data_analyst", "coding", "email", "task"]
+            selected = [agent for agent in order if eligible.get(agent, 0) > 0]
+            if len(selected) > 3:
+                selected = sorted(
+                    selected,
+                    key=lambda agent: (
+                        agent == "task",
+                        agent == "email",
+                        -eligible[agent],
+                        order.index(agent),
+                    ),
+                )[:3]
+                selected.sort(key=order.index)
+            if len(selected) >= 2:
+                return selected
     return []
 
 _AGENT_KEYWORDS = {
