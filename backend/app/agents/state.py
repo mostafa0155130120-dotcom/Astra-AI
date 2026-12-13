@@ -1,5 +1,6 @@
 from typing import TypedDict
 
+
 class AstraState(TypedDict, total=False):
     user_id: str
     message: str
@@ -9,3 +10,5 @@ class AstraState(TypedDict, total=False):
     agent: str
     response: str
     agents_used: list[str]
+    workflow_trace: list[dict[str, str]]
+    workflow_status: str
