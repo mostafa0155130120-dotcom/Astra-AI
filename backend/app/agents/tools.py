@@ -3,18 +3,22 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Task, Memory
 from app.agents.tool_registry import can_execute_automatically, can_execute_with_explicit_intent
-
-
-def _uses_arabic(message: str) -> bool:
-    letters = [ch for ch in message if ch.isalpha()]
-    if not letters:
-        return False
-    arabic = sum("\u0600" <= ch <= "\u06FF" for ch in letters)
-    return arabic / len(letters) >= 0.25
+from app.agents.language import detect_response_style
 
 
 def _localized(message: str, arabic: str, english: str) -> str:
-    return arabic if _uses_arabic(message) else english
+    style = detect_response_style(message)
+    if style.startswith("Arabic"):
+        return arabic
+    if style.startswith("Franco-Arabic"):
+        franco = {
+            "مفيش مهام مطابقة لطلبك.": "Mafeesh maham motab2a le talabak.",
+            "مهامك:": "Maham-ak:",
+            "لسه مفيش معلومات محفوظة.": "Lessa mafesh ma3lomat mahfoza.",
+            "المعلومات المحفوظة:": "El ma3lomat el mahfoza:",
+        }
+        return franco.get(arabic, english)
+    return english
 
 
 def _clean_command(message: str, patterns: list[str]) -> str:
