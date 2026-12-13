@@ -84,8 +84,8 @@ async def start_manual_login_session(
     user: User = Depends(current_user),
 ):
     """Open a short-lived Live View; credentials are entered by the user directly."""
-    _require_provider()
     record = await _owned_context(db, context_id, user.id)
+    _require_provider()
     lease = await _lease_for_update(db, context_id)
     now = datetime.now(timezone.utc)
 
@@ -96,7 +96,26 @@ async def start_manual_login_session(
         lease.sync_available_at = None
         await db.commit()
 
-    if record.status == "authenticating" and lease and lease.expires_at and now >= lease.expires_at:
+    if record.status == "starting":
+        started_at = lease.created_at if lease is not None else None
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if started_at is not None and now >= started_at + timedelta(minutes=2):
+            record.status = "ready"
+            await db.commit()
+        else:
+            raise HTTPException(status_code=409, detail="A sign-in session is being initialized for this Context.")
+
+    expired_authentication = bool(
+        record.status == "authenticating"
+        and lease is not None
+        and lease.expires_at is not None
+        and now >= (lease.expires_at.replace(tzinfo=timezone.utc) if lease.expires_at.tzinfo is None else lease.expires_at)
+    )
+    recover_finishing = record.status == "finishing" and lease is not None and bool(lease.encrypted_session_id)
+    if expired_authentication or recover_finishing:
+        if lease is None or not lease.encrypted_session_id:
+            raise HTTPException(status_code=409, detail="The previous sign-in session needs manual recovery.")
         previous_session_id = _decrypt_session_id(lease)
         record.status = "finishing"
         await db.commit()
@@ -166,10 +185,10 @@ async def finish_manual_login_session(
     user: User = Depends(current_user),
 ):
     """Release the user's Live View and place the Context into a sync cooldown."""
-    _require_provider()
     record = await _owned_context(db, context_id, user.id)
+    _require_provider()
     lease = await _lease_for_update(db, context_id)
-    if record.status != "authenticating" or lease is None or not lease.encrypted_session_id:
+    if record.status not in {"authenticating", "finishing"} or lease is None or not lease.encrypted_session_id:
         raise HTTPException(status_code=409, detail="There is no active manual sign-in session to finish.")
 
     remote_session_id = _decrypt_session_id(lease)
