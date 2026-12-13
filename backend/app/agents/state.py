@@ -7,3 +7,4 @@ class AstraState(TypedDict, total=False):
     selected_agent: str
     agent: str
     response: str
+    agents_used: list[str]
