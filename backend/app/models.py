@@ -98,6 +98,7 @@ class AgentRunDocumentSource(Base):
     file_type: Mapped[str] = mapped_column(String(20))
     page_numbers: Mapped[list] = mapped_column(JSON, default=list)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    retrieval_details: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
