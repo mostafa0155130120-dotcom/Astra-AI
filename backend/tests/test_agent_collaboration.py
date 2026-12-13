@@ -2,6 +2,7 @@ import pytest
 
 from app.agents import graph as graph_module
 from app.agents.graph import build_collaboration_plan, graph, route
+from app.agents.research import source_quality_summary
 
 
 def test_explicit_research_then_action_plan_routes_to_coordinator():
@@ -156,3 +157,19 @@ async def test_coordinator_times_out_a_specialist_and_does_not_claim_completion(
 def test_specialist_workflows_are_selected_for_data_documents_and_code(message, expected):
     assert build_collaboration_plan(message) == expected
     assert route(message) == "coordinator"
+
+
+
+def test_research_quality_summary_reports_provenance_without_truth_score():
+    summary = source_quality_summary([
+        {"domain": "primary.example", "url": "https://primary.example/a", "status": "page_fetched", "content": "Text"},
+        {"domain": "independent.example", "url": "http://independent.example/b", "status": "snippet_only", "content": ""},
+        {"domain": "primary.example", "url": "https://primary.example/c", "status": "snippet_only", "content": ""},
+    ])
+    assert summary == {
+        "total": 3,
+        "distinct_domains": 2,
+        "page_fetched": 1,
+        "snippet_only": 2,
+        "https_urls": 2,
+    }
