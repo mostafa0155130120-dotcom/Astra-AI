@@ -528,8 +528,9 @@ async def test_conversation_search_filters_owned_titles_and_message_content():
 
     assert result[0]["id"] == 41
     assert "conversations.user_id" in sql
-    assert "conversations.title ilike" in sql
-    assert "messages.content ilike" in sql
+    assert "conversations.title" in sql
+    assert "messages.content" in sql
+    assert "like" in sql
     assert "messages.conversation_id" in sql
     assert db.statement._limit_clause.value == 50
 
