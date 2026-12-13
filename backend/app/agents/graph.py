@@ -22,7 +22,7 @@ def response_language(message: str) -> str:
     letters = [ch for ch in message if ch.isalpha()]
     if not letters:
         return "English"
-    arabic = sum("\\u0600" <= ch <= "\\u06FF" for ch in letters)
+    arabic = sum("\u0600" <= ch <= "\u06FF" for ch in letters)
     return "Arabic" if arabic / len(letters) >= 0.25 else "English"
 
 
@@ -36,7 +36,7 @@ async def agent_node(state: AstraState) -> AstraState:
         "task": "Help break goals into actionable tasks and realistic plans. Do not claim to create reminders or tasks unless a tool confirms it.",
         "memory": "Help the user organize and recall information available in this conversation. Do not claim persistent memory unless stored data is supplied.",
         "email": "Help draft, explain, and improve emails. Do not claim to send email without an email-sending tool.",
-        "data_analyst": "Act as a data analyst. Explain analyses and request data when needed. Do not invent computed results.",
+        "data_analyst": "Act as a careful data analyst. Use deterministic statistics supplied by the application as the source of truth. Explain the method, distinguish computed facts from interpretation, cite the uploaded filename, and state when the available data is insufficient. Never invent calculations or claim to execute arbitrary code.",
         "browser": "Help with questions about websites and links using information provided in the conversation. Do not claim to have opened a URL, browsed the web, or checked live information. Ask the user to paste page content when it is needed."
     }
     prompt = (
