@@ -1,22 +1,42 @@
 # Implementation status
 
-## Present in this repository
-- FastAPI service with health and readiness endpoints.
-- Registration/login with Argon2 password hashing and JWT bearer tokens.
-- User-scoped conversations, messages, memories, and tasks.
-- LangGraph supervisor and generic agent response node.
-- Gemini LLM adapter.
-- Next.js chat interface and same-origin API proxy.
-- PostgreSQL Docker Compose setup and Render Blueprint scaffold.
-- Basic backend unit tests and CI workflow.
+This repository is a functional MVP foundation. The following status distinguishes working application features from integrations that are still placeholders.
 
-## Not yet implemented
-- Specialist agent toolchains and durable LangGraph checkpointing.
-- Gmail OAuth and email actions.
-- Secure browser automation and code execution sandbox.
-- File upload pipeline, vector store, document chunking, retrieval, and citations.
-- Data analyst execution sandbox and SQL query policy.
-- Background job queue, retries, cancellation, and streaming.
+## Implemented
+
+- FastAPI service with health and database-readiness endpoints.
+- Registration, login, guest workspaces, Argon2 password hashing, and JWT bearer authentication.
+- User-scoped conversations and message history APIs.
+- Task CRUD basics: create, list, and complete tasks, including natural-language Task agent actions.
+- Persistent memories: save, list, search, and delete, including natural-language Memory agent actions.
+- Document upload for text-based PDF, DOCX, TXT, and CSV files (10 MB maximum).
+- Document chunk storage and lexical BM25-style retrieval with filename/page source labels.
+- CSV descriptive analysis with deterministic row counts, numeric mean/median/min/max, and categorical frequency summaries.
+- LangGraph supervisor with eight agent modes and response-language selection based on the latest user message.
+- Next.js interface with guest sessions, account sign-in/registration, document management, task controls, memory controls, and chat.
+- Gemini text generation adapter.
+- GitHub Actions CI for backend tests and frontend type-check/build.
+- Preview deployments configured separately from production.
+
+## Partial / limited
+
+- RAG uses lexical retrieval, not vector embeddings or a hybrid vector search pipeline.
+- PDF extraction is text-only; scanned PDFs require OCR, which is not implemented.
+- CSV analysis is descriptive and bounded; it is not a general Python/pandas execution environment, SQL analyst, or charting engine.
+- Research is a general-purpose assistant and does not perform live web search.
+- Browser does not perform live page fetching or interactive browser automation.
+- Email can draft text but cannot connect to or send through Gmail.
+- Coding generates and explains code but does not execute untrusted code in a sandbox.
+- Agent runs are synchronous; there is no durable checkpointing, background queue, cancellation, or token streaming.
+
+## Not implemented
+
+- Gmail OAuth, mailbox access, and sending with explicit user confirmation.
+- Secure browser automation, domain allowlists, and page extraction.
+- Isolated code execution sandbox.
+- Vector embeddings, vector database, hybrid retrieval, reranking, and robust citation evaluation.
+- XLSX ingestion and advanced data-analysis execution.
+- Alembic database migrations and schema rollout management.
+- Email verification, password reset, refresh-token rotation/revocation, and robust brute-force protection.
+- Rate limiting, audit logging, monitoring/tracing, backup/restore automation, and end-to-end security testing.
 - Workspace/organization tenancy, role-based access control, and billing.
-- Full audit trail, rate limiting, abuse controls, observability, and backups.
-- End-to-end tests and verified cloud deployment.
