@@ -47,7 +47,8 @@ The adapter:
 - Requests an explicit Browserbase project, a 5-minute maximum session, and Browserbase allowed-domain navigation restrictions.
 - Disables session recording and session logging by default.
 - Uses Playwright only over the returned remote CDP connection; it never launches or attaches to a local browser.
-- Revalidates the resulting URL after each action, bounds page text snapshots, and never returns filled values in receipts.
+- Revalidates the resulting URL after each action and intercepts subresource requests to enforce the same exact-host HTTPS allowlist; unlisted CDNs must be explicitly added.
+- Bounds page text snapshots and never returns filled values in receipts.
 - Requires each state-changing action index to be backed by an approval already consumed by the authenticated API.
 - Does not expose arbitrary JavaScript, file transfers, downloads, or browser debugging endpoints.
 
