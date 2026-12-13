@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection, Approval, AgentToolExecution
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
@@ -492,6 +492,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
     )
     chunks = [
         {
+            "chunk_id": chunk.id,
+            "document_id": chunk.document_id,
             "filename": filename,
             "file_type": file_type,
             "page_number": chunk.page_number,
@@ -500,7 +502,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
         for chunk, filename, file_type in result.all()
     ]
     if not chunks:
-        return ""
+        return "", []
 
     summary_request = any(
         term in query.lower()
@@ -513,7 +515,18 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
         include_all=summary_request,
     )
     excerpts = []
+    source_map = {}
     for item in selected:
+        source = source_map.setdefault(item["document_id"], {
+            "document_id": item["document_id"],
+            "filename": item["filename"],
+            "file_type": item["file_type"],
+            "page_numbers": set(),
+            "chunk_ids": set(),
+        })
+        if item["page_number"] is not None:
+            source["page_numbers"].add(item["page_number"])
+        source["chunk_ids"].add(item["chunk_id"])
         content = item["content"]
         if item["file_type"] in {"csv", "xlsx"}:
             try:
@@ -530,7 +543,17 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
             source += f", page {item['page_number']}"
         source += "]"
         excerpts.append(f"{source}\n{content}")
-    return "\n\n".join(excerpts)
+    sources = [
+        {
+            "document_id": item["document_id"],
+            "filename": item["filename"],
+            "file_type": item["file_type"],
+            "page_numbers": sorted(item["page_numbers"]),
+            "chunk_count": len(item["chunk_ids"]),
+        }
+        for item in source_map.values()
+    ]
+    return "\n\n".join(excerpts), sources
 
 
 async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
@@ -711,6 +734,42 @@ async def get_agent_tool_executions(
     }
 
 
+@app.get("/agent-runs/{run_id}/document-sources")
+async def agent_run_document_sources(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    run = await db.scalar(
+        select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user.id)
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    rows = await db.scalars(
+        select(AgentRunDocumentSource)
+        .where(
+            AgentRunDocumentSource.agent_run_id == run_id,
+            AgentRunDocumentSource.user_id == user.id,
+        )
+        .order_by(AgentRunDocumentSource.created_at.asc(), AgentRunDocumentSource.id.asc())
+        .limit(50)
+    )
+    return {
+        "run_id": run_id,
+        "document_sources": [
+            {
+                "document_id": row.document_id,
+                "filename": row.filename,
+                "file_type": row.file_type,
+                "page_numbers": row.page_numbers or [],
+                "chunk_count": row.chunk_count,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ],
+    }
+
+
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     if payload.conversation_id:
@@ -770,7 +829,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     )
             if effective_agent in {"rag", "data_analyst"} or required_agents.intersection({"rag", "data_analyst"}):
                 retrieval_query = build_contextual_query(payload.message, history_rows)
-                context = await retrieve_document_context(db, user.id, retrieval_query)
+                context, document_sources = await retrieve_document_context(db, user.id, retrieval_query)
                 if context:
                     agent_message += (
                         "\n\nUse only the following retrieved excerpts from this user's uploaded files as supporting evidence. "
@@ -898,6 +957,16 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     answer += "\n\nConnect your Gmail account first. I have not created an approval or sent anything."
                 elif email_approval["status"] == "draft_unavailable":
                     answer += "\n\nI could not safely structure the draft for approval. Nothing was sent; please review and prepare it in the Gmail panel."
+        for source in document_sources:
+            db.add(AgentRunDocumentSource(
+                user_id=user.id,
+                agent_run_id=run_id,
+                document_id=source["document_id"],
+                filename=source["filename"],
+                file_type=source["file_type"],
+                page_numbers=source["page_numbers"],
+                chunk_count=source["chunk_count"],
+            ))
         _persist_tool_execution_logs(db, user.id, run_id, tool_trace)
         run.status = workflow_status if workflow_status in {"partial", "failed"} else "completed"
         run.output_text = answer
