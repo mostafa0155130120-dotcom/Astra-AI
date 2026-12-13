@@ -31,12 +31,18 @@ class FakeHttpClient:
 
     async def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
+        if url.endswith("/contexts"):
+            return FakeResponse({"id": "context-123"})
         if url.endswith("/sessions"):
             return FakeResponse({
                 "id": "remote-session-123",
                 "connectUrl": "wss://connect.browserbase.test/session",
             })
         return FakeResponse({"status": "REQUEST_RELEASE"})
+
+    async def delete(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return FakeResponse({"deleted": True})
 
 
 class FakeLocator:
@@ -348,3 +354,54 @@ async def test_browserbase_does_not_accept_all_when_reject_optional_is_unavailab
 
     assert page.consent_clicked is None
     assert "no optional cookies were accepted" in result.actions[0].note
+
+
+@pytest.mark.asyncio
+async def test_browserbase_context_lifecycle_and_explicit_session_binding(provider_and_fakes):
+    provider, _ = provider_and_fakes
+
+    context_id = await provider.create_context("  Example   account  ")
+    assert context_id == "context-123"
+    create_context_url, create_context_kwargs = FakeHttpClient.calls[0]
+    assert create_context_url == "https://www.browserbase.com/v1/contexts"
+    assert create_context_kwargs["json"] == {"name": "Example account"}
+
+    result = await provider.run_actions(
+        "user-1",
+        {"example.com"},
+        [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+        context_id=context_id,
+        persist_context=True,
+    )
+    assert result.status == "completed"
+    session_call = next(call for call in FakeHttpClient.calls if call[0].endswith("/sessions"))
+    assert session_call[1]["json"]["browserSettings"]["context"] == {
+        "id": "context-123",
+        "persist": True,
+    }
+
+    await provider.delete_context(context_id)
+    delete_url, delete_kwargs = FakeHttpClient.calls[-1]
+    assert delete_url == "https://www.browserbase.com/v1/contexts/context-123"
+    assert delete_kwargs["headers"]["X-BB-API-Key"] == "server-side-test-key"
+
+
+@pytest.mark.asyncio
+async def test_browserbase_rejects_context_persistence_without_context_id(provider_and_fakes):
+    provider, _ = provider_and_fakes
+    with pytest.raises(ValueError, match="requires a Context ID"):
+        await provider.run_actions(
+            "user-1",
+            {"example.com"},
+            [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+            persist_context=True,
+        )
+    assert FakeHttpClient.calls == []
+
+
+@pytest.mark.asyncio
+async def test_browserbase_rejects_unsafe_context_id_before_network(provider_and_fakes):
+    provider, _ = provider_and_fakes
+    with pytest.raises(ValueError, match="Invalid Browserbase Context ID"):
+        await provider.delete_context("../other-context")
+    assert FakeHttpClient.calls == []
