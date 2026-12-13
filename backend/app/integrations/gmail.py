@@ -140,6 +140,8 @@ async def _get_gmail_access_token(connection: GmailConnection) -> str:
 def gmail_search_query(user_message: str) -> str:
     """Translate common mailbox requests into a conservative, bounded Gmail query."""
     lowered = " ".join((user_message or "").lower().split())
+    if any(term in lowered for term in ("today", "today's emails", "النهارده", "اليوم")):
+        return "in:inbox newer_than:1d"
     if any(term in lowered for term in ("unread", "unread emails", "غير مقروء", "غير مقروءة", "اللي مقريتهاش")):
         return "in:inbox is:unread newer_than:30d"
     if any(term in lowered for term in ("sent mail", "sent emails", "المرسلة", "البريد المرسل")):
@@ -150,10 +152,10 @@ def gmail_search_query(user_message: str) -> str:
 def is_gmail_read_request(message: str) -> bool:
     lowered = " ".join((message or "").lower().split())
     phrases = (
-        "check my email", "check my emails", "check my mail", "check inbox", "check my inbox", "read my email",
+        "check my email", "check my emails", "check my mail", "check inbox", "check my inbox", "check today's emails", "read my email", "read today's emails",
         "read my emails", "search my gmail", "search my inbox", "look at my email",
         "اتشيك على الميل", "اتشيك للميل", "شيك على الميل", "شيكلي على الميل",
-        "افحص البريد", "افتح الايميل", "افتح الإيميل", "اقرا الايميلات", "اقرأ الإيميلات",
+        "افحص البريد", "افتح الايميل", "افتح الإيميل", "اقرا الايميلات", "اقرأ الإيميلات", "اقرا ايملات", "اقرأ ايملات", "اقرا ايميلاتي", "اقرأ إيميلاتي", "اقرالي الايميلات", "اقرالي الإيميلات", "اقرا البريد", "اقرأ البريد",
         "شوف الايميل", "شوف الإيميل", "الرسائل الواردة", "صندوق الوارد", "البريد الوارد",
     )
     return any(phrase in lowered for phrase in phrases)
