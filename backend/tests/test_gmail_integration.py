@@ -318,4 +318,4 @@ async def test_gmail_search_endpoint_uses_authenticated_user_and_bounded_limit(m
     monkeypatch.setattr(main_module, "search_gmail_messages", fake_search)
     result = await main_module.gmail_search(q="from:alerts@example.com", limit=99, db=object(), user=SimpleNamespace(id=77))
     assert result["account"] == "owner@example.com"
-    assert calls == [(77, "from:alerts@example.com", 99)]
+    assert calls == [(77, "from:alerts@example.com", 20)]
