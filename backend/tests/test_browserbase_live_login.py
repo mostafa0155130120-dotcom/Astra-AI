@@ -43,7 +43,8 @@ async def test_manual_login_session_uses_persistent_context_and_short_lived_live
     provider = BrowserbaseLiveLoginProvider(
         "server-key", "project-id", http_client_factory=FakeClient
     )
-    session_id, live_url = await provider.create_manual_login_session("ctx_123", "example.com")
+    session_id = await provider.create_manual_login_session("ctx_123", "example.com")
+    live_url = await provider.get_live_view_url(session_id)
 
     assert session_id == "remote-session-123"
     assert live_url == "https://debug.browserbase.com/session/temporary"
