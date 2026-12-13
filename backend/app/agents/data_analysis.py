@@ -216,8 +216,8 @@ def _top_n_request(query: str) -> int | None:
     normalized = _normalize_query(query)
     patterns = (
         r"\btop\s+(\d{1,2})\b",
-        r"\b(?:highest|largest|best)\s+(\d{1,2})\b",
-        r"\b(?:أعلى|اعلى|اكبر|أكبر|افضل|أفضل)\s+(\d{1,2})\b",
+        r"\b(?:highest|largest|best|lowest|smallest|worst)\s+(\d{1,2})\b",
+        r"\b(?:أعلى|اعلى|اكبر|أكبر|افضل|أفضل|أقل|اقل|أدنى|ادنى|أصغر|اصغر|أسوأ|اسوأ)\s+(\d{1,2})\b",
         r"\b(?:اول|أول)\s+(\d{1,2})\b",
     )
     for pattern in patterns:
@@ -225,6 +225,12 @@ def _top_n_request(query: str) -> int | None:
         if match:
             return min(max(int(match.group(1)), 1), 50)
     return None
+
+
+def _top_n_descending(query: str) -> bool:
+    normalized = _normalize_query(query)
+    ascending_cues = ("lowest", "smallest", "worst", "أقل", "اقل", "أدنى", "ادنى", "أصغر", "اصغر", "أسوأ", "اسوأ")
+    return not any(_normalize_query(cue) in normalized for cue in ascending_cues)
 
 
 def _top_n_column(headers: list[str], query: str) -> int | None:
@@ -293,12 +299,18 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
             )
         if not any(sort_index < len(row) and _number(str(row[sort_index])) is not None for row in records):
             return f"Deterministic selection for {filename} was not run: '{headers[sort_index]}' has no numeric values to rank."
+        descending = _top_n_descending(query)
+        missing_sort_value = float("-inf") if descending else float("inf")
         records = sorted(
             records,
-            key=lambda row: _number(str(row[sort_index])) if sort_index < len(row) and _number(str(row[sort_index])) is not None else float('-inf'),
-            reverse=True,
+            key=lambda row: (
+                _number(str(row[sort_index]))
+                if sort_index < len(row) and _number(str(row[sort_index])) is not None
+                else missing_sort_value
+            ),
+            reverse=descending,
         )[:top_n]
-        selection = [f"Top {len(records)} rows ranked by {headers[sort_index]}"]
+        selection = [f"{'Top' if descending else 'Bottom'} {len(records)} rows ranked by {headers[sort_index]} ({'descending' if descending else 'ascending'})"]
         if applied_filters:
             selection.append("Filters: " + "; ".join(applied_filters))
         selection.extend([" | ".join(headers), *[" | ".join(row[index] if index < len(row) else "" for index in range(len(headers))) for row in records]])
@@ -360,17 +372,19 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
             )
         ]
         if group_columns:
-            group_index, _ = group_columns[0]
+            group_indexes = [index for index, _ in group_columns[:3]]
+            output.append("- Grouped by: " + " + ".join(headers[index] for index in group_indexes))
             groups = {}
             for row in records:
-                if group_index >= len(row) or target_index >= len(row):
+                if target_index >= len(row) or any(index >= len(row) for index in group_indexes):
                     continue
-                key = str(row[group_index]).strip() or "(blank)"
+                key = tuple(str(row[index]).strip() or "(blank)" for index in group_indexes)
                 number = _number(str(row[target_index]))
                 if number is not None:
                     groups.setdefault(key, []).append(number)
-            output.append(f"- Grouped by: {headers[group_index]}")
-            for key, group_values in sorted(groups.items(), key=lambda item: item[0].casefold())[:30]:
+            for key, group_values in sorted(
+                groups.items(), key=lambda item: tuple(part.casefold() for part in item[0])
+            )[:30]:
                 if operation == "sum":
                     grouped_result = sum(group_values)
                 elif operation == "average":
@@ -381,7 +395,7 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
                     grouped_result = max(group_values)
                 else:
                     grouped_result = len(group_values)
-                output.append(f"  - {key}: {grouped_result:.8g} (n={len(group_values)})")
+                output.append(f"  - {' / '.join(key)}: {grouped_result:.8g} (n={len(group_values)})")
     return "\n".join(output)
 
 
