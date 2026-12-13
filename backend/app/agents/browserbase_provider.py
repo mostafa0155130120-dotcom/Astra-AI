@@ -30,6 +30,32 @@ MAX_ACTIONS_PER_RUN = 20
 MAX_SNAPSHOT_CHARS = 12_000
 MAX_SESSION_SECONDS = 300
 
+COOKIE_CONSENT_SELECTORS = {
+    "reject_optional": (
+        "button#onetrust-reject-all-handler",
+        "#CybotCookiebotDialogBodyButtonDecline",
+        "button#didomi-notice-disagree-button",
+        "[data-testid='uc-deny-all-button']",
+        "button[aria-label='Reject all']",
+        "button[aria-label='Reject optional cookies']",
+        "button:has-text('Reject all')",
+        "button:has-text('Reject optional')",
+        "button:has-text('Only necessary')",
+        "button:has-text('رفض الكل')",
+        "button:has-text('قبول الضروري فقط')",
+    ),
+    "accept_all": (
+        "button#onetrust-accept-btn-handler",
+        "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
+        "button#didomi-notice-agree-button",
+        "[data-testid='uc-accept-all-button']",
+        "button[aria-label='Accept all']",
+        "button:has-text('Accept all')",
+        "button:has-text('Accept all cookies')",
+        "button:has-text('قبول الكل')",
+    ),
+}
+
 
 class BrowserProviderError(RuntimeError):
     """A remote browser operation failed without a verified completion."""
@@ -61,6 +87,33 @@ def _default_playwright_factory():
     from playwright.async_api import async_playwright
 
     return async_playwright()
+
+
+
+
+
+async def _apply_cookie_consent(page: Any, policy: str) -> str | None:
+    """Handle only clearly labelled consent controls; never guess or accept implicitly."""
+    if policy == "ask":
+        return "Cookie banner left untouched; user choice is required."
+    selectors = COOKIE_CONSENT_SELECTORS.get(policy)
+    if selectors is None:
+        raise BrowserPolicyError("Unsupported cookie consent policy.")
+    for selector in selectors:
+        try:
+            control = page.locator(selector)
+            if await control.count() and await control.is_visible():
+                await control.click(timeout=2_500)
+                if policy == "reject_optional":
+                    return "Cookie consent handled: rejected optional cookies; necessary cookies remain available."
+                return "Cookie consent handled: accepted all cookies at the user's explicit request."
+        except Exception:
+            continue
+    return (
+        "No unambiguous reject-optional control was found; no optional cookies were accepted."
+        if policy == "reject_optional"
+        else "No unambiguous accept-all control was found; cookie preferences were left unchanged."
+    )
 
 
 class BrowserbaseProvider:
@@ -138,6 +191,7 @@ class BrowserbaseProvider:
         actions: list[BrowserAction],
         *,
         approved_action_indexes: set[int] | frozenset[int] = frozenset(),
+        cookie_policy: str = "reject_optional",
     ) -> BrowserbaseRunReceipt:
         """Execute a single bounded run; each mutating action needs its own approval.
 
@@ -147,6 +201,8 @@ class BrowserbaseProvider:
         """
         if not user_id or not str(user_id).strip():
             raise PermissionError("An authenticated user is required.")
+        if cookie_policy not in {"reject_optional", "accept_all", "ask"}:
+            raise BrowserPolicyError("Unsupported cookie consent policy.")
         if not actions or len(actions) > MAX_ACTIONS_PER_RUN:
             raise BrowserPolicyError("A browser run must contain between 1 and 20 actions.")
         normalized_domains = frozenset(
@@ -201,6 +257,7 @@ class BrowserbaseProvider:
                 verified = False
                 note = "The browser provider completed the requested interaction."
                 try:
+                    consent_note = None
                     if action.kind is not BrowserActionKind.NAVIGATE:
                         if not page.url.startswith("https://"):
                             raise BrowserPolicyError("Navigate to an approved website before interacting with its page.")
@@ -208,6 +265,9 @@ class BrowserbaseProvider:
 
                     if action.kind is BrowserActionKind.NAVIGATE:
                         await page.goto(action.url, wait_until="domcontentloaded", timeout=15_000)
+                        consent_note = await _apply_cookie_consent(page, cookie_policy)
+                    elif cookie_policy != "ask":
+                        consent_note = await _apply_cookie_consent(page, cookie_policy)
                     elif action.kind is BrowserActionKind.SNAPSHOT:
                         snapshot = (await page.locator("body").inner_text(timeout=8_000))[:MAX_SNAPSHOT_CHARS]
                         verified = True
@@ -245,6 +305,8 @@ class BrowserbaseProvider:
                             raise BrowserProviderError("Navigation did not reach the approved target host.")
                     if action.kind in {BrowserActionKind.CLICK, BrowserActionKind.PRESS}:
                         note = "Action dispatched; its business-level outcome is not yet independently verified."
+                    if consent_note:
+                        note = f"{note} {consent_note}"
                     receipts.append(
                         BrowserbaseActionReceipt(
                             action_id=uuid4().hex,
