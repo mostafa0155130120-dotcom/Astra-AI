@@ -22,7 +22,7 @@ from app.llm import generate_text
 from app.integrations.gmail import (build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
 from app.agents.tool_registry import get_tool_policy
 from app.agents.browser_automation import validate_target_url, BrowserPolicyError
-from app.agents.browser_api import router as browser_api_router
+from app.agents.browser_api import router as browser_api_router, BrowserPlanRequest, create_browser_action_plan
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -35,6 +35,23 @@ from docx import Document as DocxDocument
 from openpyxl import load_workbook
 
 logger = logging.getLogger(__name__)
+
+
+def _is_interactive_browser_request(message: str) -> bool:
+    """Distinguish requested page interaction from read-only URL summarization."""
+    text = " ".join((message or "").lower().split())
+    terms = (
+        "click", "press the button", "fill the form", "type into", "submit the form",
+        "select the option", "add to cart", "checkout", "book this", "reserve this",
+        "sign in", "log in", "create an account", "change the setting",
+        "اضغط", "دوس", "اكتب في", "املأ", "املى", "املئ", "ابعت النموذج",
+        "قدم الطلب", "احجز", "اشتري", "اشترى", "ضيف للسلة", "سجل دخول",
+        "سجّل دخول", "غير الإعداد", "غيّر الإعداد",
+    )
+    return any(term in text for term in terms)
+
+
+
 
 
 def _finish_gmail_execution_trace(approval, status: str, verification: str, **metadata):
@@ -1320,6 +1337,53 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "snippet_only_citations": [], "unverified_urls": []}
         task_creation = {"status": "not_requested", "created_count": 0, "tasks": []}
         email_approval = None
+        browser_plan = None
+        if effective_agent == "browser" and _is_interactive_browser_request(payload.message):
+            if not payload.browser_session_id:
+                answer = (
+                    "I can prepare an interactive browser plan, but first add the website hostname "
+                    "in the Browser access panel and select that browser configuration. "
+                    "No page has been opened and no action has been performed."
+                )
+            else:
+                try:
+                    browser_plan = await create_browser_action_plan(
+                        BrowserPlanRequest(
+                            session_id=payload.browser_session_id,
+                            instruction=payload.message,
+                        ),
+                        db,
+                        user,
+                    )
+                    answer = (
+                        "I prepared a browser action plan for your request. Review it in the Browser access panel. "
+                        "Nothing has been executed; every click, form entry, selection, or key press still needs your approval."
+                    )
+                except HTTPException as browser_plan_error:
+                    answer = (
+                        "I couldn't prepare the browser plan: "
+                        + str(browser_plan_error.detail)
+                        + ". No browser action was executed."
+                    )
+            run.agent = "browser"
+            run.status = "completed"
+            run.output_text = answer
+            db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
+            await db.commit()
+            return {
+                "run_id": run_id,
+                "conversation_id": conversation.id,
+                "agent": "browser",
+                "agents_used": ["browser"],
+                "workflow_trace": [],
+                "tool_trace": [],
+                "workflow_status": "completed",
+                "quality_checks": quality_checks,
+                "task_creation": task_creation,
+                "email_approval": None,
+                "browser_plan": browser_plan,
+                "response": answer,
+            }
         native_answer = await execute_native_agent(
             effective_agent, payload.message, user.id, db, trace=tool_trace
         )
@@ -1498,7 +1562,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
-        return {"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"email_approval":email_approval,"response":answer}
+        return {"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"email_approval":email_approval,"browser_plan":browser_plan,"response":answer}
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
