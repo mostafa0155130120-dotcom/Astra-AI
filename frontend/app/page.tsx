@@ -17,17 +17,7 @@ type RunDocumentSources = { run_id: number; documents: RunDocumentSource[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
 type ConversationItem = { id: number; title: string; created_at: string };
 type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
-const agents = [
-  { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
-  { id: "research", label: "⌕ Research", description: "Research and answers" },
-  { id: "coding", label: "⌘ Coding", description: "Code and debugging" },
-  { id: "rag", label: "▤ RAG", description: "Documents and knowledge" },
-  { id: "task", label: "✓ Tasks", description: "Planning and tasks" },
-  { id: "memory", label: "◉ Memory", description: "Personal memory" },
-  { id: "email", label: "✉ Email", description: "Email assistance" },
-  { id: "data_analyst", label: "▦ Data Analyst", description: "Data analysis" },
-  { id: "browser", label: "◎ Browser", description: "Web browsing" },
-] as const;
+
 
 async function readApiResponse<T = any>(res: Response): Promise<T> {
   const raw = await res.text();
@@ -63,7 +53,6 @@ export default function Home() {
   const [editingConversationId,setEditingConversationId] = useState<number | null>(null);
   const [editingConversationTitle,setEditingConversationTitle] = useState("");
   const [savingConversation,setSavingConversation] = useState(false);
-  const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [embeddingBackfillBusy,setEmbeddingBackfillBusy] = useState(false);
@@ -256,7 +245,6 @@ export default function Home() {
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Upload failed");
       setDocuments(items=>[{id:data.id,filename:data.filename,file_type:data.file_type,chunk_count:data.chunk_count},...items]);
-      setSelectedAgent("rag");
       setDocumentNotice("تم رفع الملف وتجهيزه للبحث بنجاح.");
     } catch(err) {
       setDocumentNotice(err instanceof Error ? err.message : "تعذر رفع الملف");
@@ -569,7 +557,7 @@ export default function Home() {
     e.preventDefault(); if(!input.trim() || busy || loadingConversationId !== null) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
-      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
       const data=await readApiResponse(res);
       if (!res.ok) {
         const failedRunId = Number(res.headers.get("X-Agent-Run-ID"));
@@ -619,7 +607,6 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
-  const activeAgent = agents.find(a=>a.id===selectedAgent) ?? agents[0];
   const latestAssistantMessage = [...messages].reverse().find(message=>message.role==="assistant");
 
   return <main className="shell">
@@ -627,9 +614,8 @@ export default function Home() {
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
       <aside className="sidebar">
-        <div className="side-label">CHOOSE YOUR AGENT</div>
-        {agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}
-        <div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div>
+        <div className="side-label">ASTRA AI TEAM</div>
+        <div className="agent-note">Your request is automatically routed to the right specialists. They collaborate when the task needs more than one skill — no manual selection required.</div>
         <div className="conversation-panel">
           <div className="conversation-panel-heading"><span>YOUR CHATS</span><button type="button" onClick={startNewConversation} disabled={busy || loadingConversationId !== null}>＋ New</button></div>
           <form className="conversation-search" onSubmit={e=>{e.preventDefault();if(token)void refreshConversations(token,conversationSearch);}}>
@@ -668,7 +654,7 @@ export default function Home() {
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div>{selectedAgent==="email" && latestAssistantMessage && <button type="button" onClick={()=>{setGmailBody(latestAssistantMessage.content);setGmailNotice("Latest Email agent reply copied into the message body. Add a recipient and subject, then review before sending.");}} style={{marginTop:7,padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#c9c5df",fontSize:12}}>Use latest Email agent reply</button>}</div>
+            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div>{latestAssistantMessage && <button type="button" onClick={()=>{setGmailBody(latestAssistantMessage.content);setGmailNotice("Latest Email agent reply copied into the message body. Add a recipient and subject, then review before sending.");}} style={{marginTop:7,padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#c9c5df",fontSize:12}}>Use latest Email agent reply</button>}</div>
             {gmailStatus.connected
               ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
               : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":"Connect Gmail"}</button>}
@@ -699,7 +685,7 @@ export default function Home() {
             <span>{uploading ? "Uploading..." : "＋ Upload PDF / DOCX / TXT / CSV / XLSX"}</span>
             <input type="file" accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={uploadDocument} disabled={uploading} />
           </label>
-          <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
+          <button type="button" className="summary-control" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize my documents</button>
           {documents.length>0 && <button type="button" className="summary-control" onClick={backfillDocumentEmbeddings} disabled={embeddingBackfillBusy}>{embeddingBackfillBusy ? "Building semantic index..." : "Build / update semantic index (64 chunks)"}</button>}
           <form onSubmit={searchDocuments} style={{display:"flex",gap:7,marginTop:10}}>
             <input value={documentSearch} onChange={e=>setDocumentSearch(e.target.value)} placeholder="Search inside your documents..." aria-label="Search document content" style={{minWidth:0,flex:1,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
@@ -753,7 +739,6 @@ export default function Home() {
             </ul>
           </div>
         </section>
-        <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
         {(toolHistory || toolHistoryNotice) && <section className="tool-history" aria-live="polite">
           <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>
