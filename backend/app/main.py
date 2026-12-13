@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection, Approval
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
@@ -16,7 +16,7 @@ from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
-from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message
+from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -71,6 +71,136 @@ async def gmail_disconnect(db: AsyncSession = Depends(get_db), user: User = Depe
 async def gmail_send(payload: GmailSendRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     # This endpoint is an explicit user action. Agent-generated text is never sent automatically.
     return await send_gmail_message(user.id, [str(address) for address in payload.to], payload.subject, payload.body, db)
+
+
+@app.post("/integrations/gmail/approvals")
+async def create_gmail_approval(payload: GmailSendRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    """Store a prepared email as pending; creating it never sends the message."""
+    connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
+    if connection is None:
+        raise HTTPException(status_code=409, detail="Connect a Gmail account before preparing an email for approval")
+    approval = Approval(
+        user_id=user.id,
+        action="gmail.send",
+        payload={
+            "to": [str(address) for address in payload.to],
+            "subject": payload.subject,
+            "body": payload.body,
+        },
+        approved=None,
+    )
+    db.add(approval)
+    await db.commit()
+    await db.refresh(approval)
+    return {
+        "approval_id": approval.id,
+        "status": "pending",
+        "action": "gmail.send",
+        "to": approval.payload["to"],
+        "subject": approval.payload["subject"],
+        "body": approval.payload["body"],
+        "expires_in_seconds": 1800,
+    }
+
+
+@app.get("/integrations/gmail/approvals")
+async def list_gmail_approvals(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    rows = await db.scalars(
+        select(Approval)
+        .where(Approval.user_id == user.id, Approval.action == "gmail.send", Approval.approved.is_(None))
+        .order_by(Approval.created_at.desc())
+        .limit(50)
+    )
+    pending = []
+    for approval in rows:
+        if is_gmail_approval_expired(approval.created_at):
+            approval.approved = False
+            approval.action = "gmail.send.expired"
+            continue
+        pending.append({
+            "approval_id": approval.id,
+            "status": "pending",
+            "to": approval.payload.get("to", []),
+            "subject": approval.payload.get("subject", ""),
+            "body": approval.payload.get("body", ""),
+            "created_at": approval.created_at,
+        })
+    await db.commit()
+    return pending
+
+
+@app.post("/integrations/gmail/approvals/{approval_id}/approve")
+async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    """Consume one explicit approval before sending; a consumed approval can never be replayed."""
+    approval = await db.scalar(
+        select(Approval)
+        .where(Approval.id == approval_id, Approval.user_id == user.id)
+        .with_for_update()
+    )
+    if approval is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    if approval.action != "gmail.send" or approval.approved is not None:
+        raise HTTPException(status_code=409, detail="This approval is no longer pending")
+    if is_gmail_approval_expired(approval.created_at):
+        approval.approved = False
+        approval.action = "gmail.send.expired"
+        await db.commit()
+        raise HTTPException(status_code=410, detail="This email approval expired; prepare it again")
+    try:
+        approved_payload = GmailSendRequest.model_validate(approval.payload)
+    except Exception as exc:
+        approval.approved = False
+        approval.action = "gmail.send.invalid"
+        await db.commit()
+        raise HTTPException(status_code=422, detail="The saved email draft is invalid") from exc
+
+    # Commit the one-time approval claim before the external side effect. If delivery
+    # becomes ambiguous, the same approval cannot be replayed and accidentally duplicate mail.
+    approval.approved = True
+    approval.action = "gmail.send.processing"
+    await db.commit()
+    try:
+        result = await send_gmail_message(
+            user.id,
+            [str(address) for address in approved_payload.to],
+            approved_payload.subject,
+            approved_payload.body,
+            db,
+        )
+    except Exception as exc:
+        approval.action = "gmail.send.outcome_unknown"
+        await db.commit()
+        logger.exception("Approved Gmail send did not return a confirmed result")
+        raise HTTPException(
+            status_code=502,
+            detail="Gmail delivery could not be confirmed. Check the Sent folder before preparing or sending another copy.",
+        ) from exc
+
+    approval.action = "gmail.send.sent"
+    approval.payload = {**approval.payload, "delivery": {
+        "message_id": result.get("message_id"),
+        "thread_id": result.get("thread_id"),
+        "account": result.get("account"),
+    }}
+    await db.commit()
+    return {"approval_id": approval.id, "status": "sent", "verified": bool(result.get("sent")), **result}
+
+
+@app.post("/integrations/gmail/approvals/{approval_id}/reject")
+async def reject_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    approval = await db.scalar(
+        select(Approval)
+        .where(Approval.id == approval_id, Approval.user_id == user.id)
+        .with_for_update()
+    )
+    if approval is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    if approval.action != "gmail.send" or approval.approved is not None:
+        raise HTTPException(status_code=409, detail="This approval is no longer pending")
+    approval.approved = False
+    approval.action = "gmail.send.rejected"
+    await db.commit()
+    return {"approval_id": approval.id, "status": "rejected"}
 
 
 @app.get("/health")
