@@ -5,6 +5,7 @@ from app.llm import generate_text
 from app.agents.research import collect_research_sources, format_research_context, should_search_web
 from app.agents.page_fetch import fetch_webpage
 from app.agents.code_review import inspect_python_snippets
+from app.agents.tools import extract_task_items
 import re
 
 AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
@@ -211,6 +212,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
 
     handoffs: list[tuple[str, str]] = []
     research_sources: list[dict[str, str]] = []
+    task_items: list[str] = []
     workflow_trace: list[dict[str, str]] = []
     handoff_context = ""
     for specialist in plan[:3]:
@@ -227,6 +229,8 @@ async def coordinator_node(state: AstraState) -> AstraState:
             specialist_output = str(result.get("response", "")).strip()
             if specialist == "research":
                 research_sources = result.get("research_sources", []) or []
+            if specialist == "task":
+                task_items = extract_task_items(specialist_output)
             if not specialist_output:
                 raise RuntimeError("The specialist returned an empty response.")
             handoffs.append((specialist, specialist_output))
@@ -328,6 +332,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
         "workflow_trace": workflow_trace,
         "workflow_status": workflow_status,
         "quality_checks": quality_checks,
+        "task_items": task_items,
     }
 
 
