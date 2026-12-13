@@ -10,6 +10,10 @@ type TaskItem = { id: number; description: string; status: string; priority: num
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null; read_only?: boolean; needs_reconnect?: boolean };
 type BrowserSession = { session_id: number; status: string; allowed_domains: string[]; can_execute: boolean; created_at?: string; closed_at?: string | null };
+type BrowserActionKind = "navigate" | "snapshot" | "click" | "fill" | "select_option" | "press" | "scroll";
+type BrowserActionDraft = { kind: BrowserActionKind; url?: string; selector?: string; value?: string };
+type BrowserApprovalItem = { approval_id: number; status: "pending" | "approved" | "rejected"; action: BrowserActionDraft };
+type BrowserRunResult = { provider: string; provider_session_id: string; status: string; actions: Array<{ kind: string; status: string; verified: boolean; origin: string | null; title: string | null; snapshot: string | null; note: string }>; note: string };
 type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
 type GmailMessageDetail = GmailMessage & { body: string; account: string };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
@@ -78,6 +82,10 @@ export default function Home() {
   const [browserDomains,setBrowserDomains] = useState("");
   const [browserBusy,setBrowserBusy] = useState(false);
   const [browserNotice,setBrowserNotice] = useState("");
+  const [browserSelectedSessionId,setBrowserSelectedSessionId] = useState<number | "">("");
+  const [browserPlan,setBrowserPlan] = useState<BrowserActionDraft[]>([{kind:"navigate",url:"https://example.com"}]);
+  const [browserApprovals,setBrowserApprovals] = useState<Record<number,BrowserApprovalItem>>({});
+  const [browserRunResult,setBrowserRunResult] = useState<BrowserRunResult | null>(null);
 
   async function refreshConversations(accessToken: string, query = conversationSearch) {
     try {
@@ -241,6 +249,113 @@ export default function Home() {
       setBrowserNotice("Browser session settings closed.");
     } catch (err) {
       setBrowserNotice(err instanceof Error ? err.message : "Could not close browser settings");
+    } finally { setBrowserBusy(false); }
+  }
+
+  function browserActionPayload(action: BrowserActionDraft): BrowserActionDraft {
+    return {
+      kind: action.kind,
+      ...(action.url?.trim() ? {url:action.url.trim()} : {}),
+      ...(action.selector?.trim() ? {selector:action.selector.trim()} : {}),
+      ...(action.value !== undefined ? {value:action.value} : {}),
+    };
+  }
+
+  function browserActionNeedsApproval(kind: BrowserActionKind) {
+    return ["click","fill","select_option","press"].includes(kind);
+  }
+
+  function updateBrowserPlan(index: number, action: BrowserActionDraft) {
+    setBrowserPlan(items => items.map((item,i) => i === index ? action : item));
+    setBrowserApprovals({});
+    setBrowserRunResult(null);
+  }
+
+  function addBrowserPlanStep() {
+    setBrowserPlan(items => [...items, {kind:"snapshot"}]);
+    setBrowserApprovals({});
+    setBrowserRunResult(null);
+  }
+
+  async function prepareBrowserApprovals() {
+    if (!token || !browserSelectedSessionId) {
+      setBrowserNotice("Choose an active cloud browser configuration first.");
+      return;
+    }
+    const selected = browserSessions.find(item => item.session_id === browserSelectedSessionId);
+    if (!selected?.can_execute) {
+      setBrowserNotice("Cloud browser is not configured on the server yet.");
+      return;
+    }
+    setBrowserBusy(true); setBrowserNotice(""); setBrowserRunResult(null);
+    try {
+      const next: Record<number,BrowserApprovalItem> = {};
+      for (let index=0; index<browserPlan.length; index++) {
+        const action = browserActionPayload(browserPlan[index]);
+        if (!browserActionNeedsApproval(action.kind)) continue;
+        const res = await fetch("/api/browser/approvals", {
+          method:"POST",
+          headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+          body:JSON.stringify({session_id:browserSelectedSessionId,action}),
+        });
+        const data = await readApiResponse<{approval_id:number;detail?:string}>(res);
+        if (!res.ok) throw new Error(data.detail || "Could not prepare browser approval");
+        next[index] = {approval_id:data.approval_id,status:"pending",action};
+      }
+      setBrowserApprovals(next);
+      setBrowserNotice(Object.keys(next).length ? "Review and approve each highlighted action before running the plan." : "No state-changing actions need approval. You can run this read-only plan.");
+    } catch (err) {
+      setBrowserApprovals({});
+      setBrowserNotice(err instanceof Error ? err.message : "Could not prepare browser approvals");
+    } finally { setBrowserBusy(false); }
+  }
+
+  async function decideBrowserApproval(index: number, decision: "approve" | "reject") {
+    if (!token) return;
+    const item = browserApprovals[index];
+    if (!item) return;
+    setBrowserBusy(true); setBrowserNotice("");
+    try {
+      const res = await fetch("/api/browser/approvals/"+item.approval_id+"/"+decision, {
+        method:"POST",
+        headers:{Authorization:"Bearer "+token,...(decision==="approve"?{"Content-Type":"application/json"}:{})},
+        ...(decision==="approve"?{body:JSON.stringify({action:item.action})}:{}),
+      });
+      const data = await readApiResponse<{detail?:string;status?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not update browser approval");
+      setBrowserApprovals(current => ({...current,[index]:{...item,status:decision==="approve"?"approved":"rejected"}}));
+      setBrowserNotice(decision==="approve" ? "Action approved. It will only run when you execute the complete plan." : "Action rejected. The plan cannot run until you prepare a new approval.");
+    } catch (err) {
+      setBrowserNotice(err instanceof Error ? err.message : "Could not update browser approval");
+    } finally { setBrowserBusy(false); }
+  }
+
+  async function executeBrowserPlan() {
+    if (!token || !browserSelectedSessionId) return;
+    const requiredIndexes = browserPlan.map((action,index)=>browserActionNeedsApproval(action.kind)?index:-1).filter(index=>index>=0);
+    if (requiredIndexes.some(index=>browserApprovals[index]?.status!=="approved")) {
+      setBrowserNotice("Approve every state-changing action before running this plan.");
+      return;
+    }
+    setBrowserBusy(true); setBrowserNotice(""); setBrowserRunResult(null);
+    try {
+      const approvals = requiredIndexes.map(action_index=>({action_index,approval_id:browserApprovals[action_index].approval_id}));
+      const res = await fetch("/api/browser/runs", {
+        method:"POST",
+        headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+        body:JSON.stringify({
+          session_id:browserSelectedSessionId,
+          actions:browserPlan.map(browserActionPayload),
+          approvals,
+        }),
+      });
+      const data = await readApiResponse<BrowserRunResult & {detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Cloud browser run failed");
+      setBrowserRunResult(data);
+      setBrowserNotice(data.status==="completed" ? "The cloud browser run completed. Check each receipt and snapshot below." : "The cloud browser run returned without a completed status.");
+      setBrowserApprovals({});
+    } catch (err) {
+      setBrowserNotice(err instanceof Error ? err.message : "Cloud browser run failed");
     } finally { setBrowserBusy(false); }
   }
 
@@ -677,46 +792,63 @@ export default function Home() {
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail inbox</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.needs_reconnect ? "Reconnect required: grant Astra read-only Gmail access." : gmailStatus.connected ? "Read-only access: "+gmailStatus.email : "Connect Gmail to search and read your emails."}</div></div>
-            {gmailStatus.connected && !gmailStatus.needs_reconnect
-              ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
-              : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":gmailStatus.needs_reconnect?"Reconnect Gmail":"Connect Gmail"}</button>}
-          </div>
-          {gmailStatus.connected && gmailStatus.read_only && <>
-            <form onSubmit={searchGmail} style={{display:"flex",gap:8,marginTop:12}}>
-              <input value={gmailQuery} onChange={e=>setGmailQuery(e.target.value)} aria-label="Gmail search query" placeholder="Gmail search (e.g. from:someone@example.com)" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-              <button type="submit" disabled={gmailBusy || !gmailQuery.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Searching...":"Search"}</button>
-            </form>
-            <div style={{display:"grid",gap:7,marginTop:10}}>
-              {gmailMessages.map(message=><button key={message.id} type="button" onClick={()=>openGmailMessage(message.id)} style={{textAlign:"left",padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"#eee",cursor:"pointer"}}>
-                <strong style={{display:"block",fontSize:13}}>{message.subject || "(no subject)"}</strong>
-                <span style={{display:"block",fontSize:11,color:"#aaa6c2",marginTop:3}}>{message.from} · {message.date}</span>
-                <span style={{display:"block",fontSize:12,color:"#c9c5df",marginTop:4}}>{message.snippet}</span>
-              </button>)}
-            </div>
-            {gmailSelectedMessage && <div style={{marginTop:12,padding:12,borderRadius:9,border:"1px solid #514b68",background:"#171625"}}>
-              <strong>{gmailSelectedMessage.subject}</strong>
-              <div style={{fontSize:12,color:"#aaa6c2",margin:"6px 0"}}>From: {gmailSelectedMessage.from} · {gmailSelectedMessage.date}</div>
-              <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit",fontSize:13,color:"#eee",margin:0}}>{gmailSelectedMessage.body || gmailSelectedMessage.snippet || "No readable message body."}</pre>
-            </div>}
-          </>}
-          {gmailNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{gmailNotice}</p>}
-        </section>
-
-        <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Browser access · Setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Save the website hostnames Astra is allowed to use in an isolated cloud browser run.</div></div>
-            <span style={{fontSize:11,padding:"4px 8px",borderRadius:20,border:"1px solid #8a6b3d",color:"#e6c58e"}}>Approval UI in progress</span>
+            <div><strong>Browser access · Cloud setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Allow only the website hostnames Astra may reach in an isolated cloud browser.</div></div>
+            <span style={{fontSize:11,padding:"4px 8px",borderRadius:20,border:"1px solid #8a6b3d",color:"#e6c58e"}}>{browserSessions.some(s=>s.can_execute && s.status!=="closed") ? "Cloud provider ready" : "Provider not configured"}</span>
           </div>
           <form onSubmit={saveBrowserSession} style={{display:"flex",gap:8,marginTop:12}}>
             <input value={browserDomains} onChange={e=>setBrowserDomains(e.target.value)} aria-label="Approved website hostnames" placeholder="example.com, docs.example.com" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
             <button type="submit" disabled={browserBusy || !browserDomains.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Saving...":"Save list"}</button>
           </form>
-          <p style={{fontSize:11,color:"#aaa6c2",margin:"8px 0 0"}}>This panel manages your approved hostnames only. The backend now has a guarded cloud-browser execution and approval API, but the interactive approval controls are still being built. Browserbase stays disabled until its server-side credentials are configured. Astra never reads local Chrome cookies or profiles.</p>
+          <p style={{fontSize:11,color:"#aaa6c2",margin:"8px 0 0"}}>Browserbase is disabled until its server-side credentials and feature flag are configured. Runs are temporary; cookies and login state are not saved between runs. Astra never reads local Chrome cookies or profiles.</p>
           {browserSessions.map(session=><div key={session.session_id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"8px 0",borderTop:"1px solid rgba(255,255,255,.07)",marginTop:8}}>
-            <div style={{minWidth:0}}><div style={{fontSize:12,color:"#eee",overflowWrap:"anywhere"}}>{session.allowed_domains.join(", ")}</div><div style={{fontSize:11,color:"#aaa6c2"}}>#{session.session_id} · {session.status}</div></div>
+            <div style={{minWidth:0}}><div style={{fontSize:12,color:"#eee",overflowWrap:"anywhere"}}>{session.allowed_domains.join(", ")}</div><div style={{fontSize:11,color:"#aaa6c2"}}>#{session.session_id} · {session.status} · {session.can_execute?"ready":"setup only"}</div></div>
             {session.status!=="closed" && <button type="button" onClick={()=>void closeBrowserSession(session.session_id)} disabled={browserBusy} style={{padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Close</button>}
           </div>)}
+
+          <div style={{borderTop:"1px solid rgba(255,255,255,.08)",marginTop:12,paddingTop:12}}>
+            <strong style={{fontSize:13}}>Manual browser run builder</strong>
+            <p style={{fontSize:11,color:"#aaa6c2",margin:"5px 0 10px"}}>Build one temporary sequence. Astra will ask you to approve every click, form fill, selection, or key press before the sequence can run.</p>
+            <select aria-label="Browser configuration" value={browserSelectedSessionId} onChange={e=>{setBrowserSelectedSessionId(e.target.value?Number(e.target.value):"");setBrowserApprovals({});setBrowserRunResult(null);}} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",marginBottom:10}}>
+              <option value="">Choose an approved website list</option>
+              {browserSessions.filter(s=>s.status!=="closed").map(s=><option key={s.session_id} value={s.session_id}>#{s.session_id} · {s.allowed_domains.join(", ")} {s.can_execute?"(ready)":"(not configured)"}</option>)}
+            </select>
+            <div style={{display:"grid",gap:8}}>
+              {browserPlan.map((action,index)=><div key={index} style={{padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625"}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+                  <span style={{fontSize:11,color:"#aaa6c2"}}>Step {index+1}</span>
+                  <select aria-label={"Action for step "+(index+1)} value={action.kind} onChange={e=>updateBrowserPlan(index,{kind:e.target.value as BrowserActionKind})} style={{flex:1,padding:7,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white"}}>
+                    {(["navigate","snapshot","scroll","click","fill","select_option","press"] as BrowserActionKind[]).map(kind=><option key={kind} value={kind}>{kind}</option>)}
+                  </select>
+                  <button type="button" onClick={()=>{setBrowserPlan(items=>items.filter((_,i)=>i!==index));setBrowserApprovals({});setBrowserRunResult(null);}} disabled={browserPlan.length===1} style={{padding:"6px 8px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Remove</button>
+                </div>
+                {action.kind==="navigate" && <input aria-label={"URL for step "+(index+1)} value={action.url||""} onChange={e=>updateBrowserPlan(index,{...action,url:e.target.value})} placeholder="https://example.com" style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white"}} />}
+                {["click","fill","select_option","press"].includes(action.kind) && <input aria-label={"CSS selector for step "+(index+1)} value={action.selector||""} onChange={e=>updateBrowserPlan(index,{...action,selector:e.target.value})} placeholder="CSS selector, e.g. input[name=email]" style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white",marginBottom:action.kind==="click"?0:7}} />}
+                {["fill","select_option","press"].includes(action.kind) && <input aria-label={"Value for step "+(index+1)} type={action.kind==="fill" && action.selector?.toLowerCase().includes("password")?"password":"text"} value={action.value||""} onChange={e=>updateBrowserPlan(index,{...action,value:e.target.value})} placeholder={action.kind==="press"?"Key, e.g. Enter":"Value"} style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white"}} />}
+                {browserApprovals[index] && <div style={{marginTop:8,padding:8,borderRadius:7,background:"rgba(129,117,232,.1)",border:"1px solid rgba(129,117,232,.3)"}}>
+                  <div style={{fontSize:11,color:"#d8d2ff"}}>Approval: {browserApprovals[index].status} · {action.kind} {action.selector||action.url||""}</div>
+                  {action.value!==undefined && <div style={{fontSize:11,color:"#aaa6c2",overflowWrap:"anywhere",marginTop:3}}>Exact value: {action.value}</div>}
+                  {browserApprovals[index].status==="pending" && <div style={{display:"flex",gap:7,marginTop:7}}>
+                    <button type="button" onClick={()=>void decideBrowserApproval(index,"approve")} disabled={browserBusy} style={{padding:"6px 9px",borderRadius:7,border:0,background:"#4d8c70",color:"white"}}>Approve</button>
+                    <button type="button" onClick={()=>void decideBrowserApproval(index,"reject")} disabled={browserBusy} style={{padding:"6px 9px",borderRadius:7,border:"1px solid #80545c",background:"transparent",color:"#f0b7bd"}}>Reject</button>
+                  </div>}
+                </div>}
+              </div>)}
+            </div>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
+              <button type="button" onClick={addBrowserPlanStep} disabled={browserBusy || browserPlan.length>=20} style={{padding:"8px 11px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>＋ Add step</button>
+              <button type="button" onClick={()=>void prepareBrowserApprovals()} disabled={browserBusy || !browserSelectedSessionId || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute} style={{padding:"8px 11px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Working...":"Review & prepare approvals"}</button>
+              <button type="button" onClick={()=>void executeBrowserPlan()} disabled={browserBusy || !browserSelectedSessionId || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute || browserPlan.some((a,i)=>browserActionNeedsApproval(a.kind)&&browserApprovals[i]?.status!=="approved")} style={{padding:"8px 11px",borderRadius:8,border:0,background:"#4d8c70",color:"white"}}>{browserBusy?"Running...":"Run approved plan"}</button>
+            </div>
+            {browserRunResult && <div style={{marginTop:10,padding:10,borderRadius:8,border:"1px solid #365b4a",background:"rgba(77,140,112,.1)"}}>
+              <strong style={{fontSize:12}}>Run {browserRunResult.status} · {browserRunResult.provider}</strong>
+              {browserRunResult.actions.map((item,index)=><div key={index} style={{borderTop:"1px solid rgba(255,255,255,.08)",marginTop:7,paddingTop:7}}>
+                <div style={{fontSize:11,color:"#ddd"}}>Step {index+1}: {item.kind} · {item.status} · {item.verified?"verified":"not independently verified"}</div>
+                {item.title && <div style={{fontSize:11,color:"#aaa6c2"}}>{item.title} · {item.origin}</div>}
+                {item.snapshot && <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontSize:11,color:"#ddd",maxHeight:180,overflow:"auto",margin:"6px 0 0"}}>{item.snapshot}</pre>}
+                <div style={{fontSize:10,color:"#aaa6c2",marginTop:4}}>{item.note}</div>
+              </div>)}
+            </div>}
+          </div>
           {browserNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{browserNotice}</p>}
         </section>
         <section className="documents-panel">
