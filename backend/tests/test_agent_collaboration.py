@@ -387,3 +387,48 @@ def test_task_persistence_keeps_distinct_items_for_the_same_user():
         ["Review API contract", "Add API contract tests"],
         ["Review database schema"],
     ) == ["Review API contract", "Add API contract tests"]
+
+
+
+@pytest.mark.asyncio
+async def test_native_task_creation_is_flushed_verified_and_left_to_chat_transaction():
+    from app.agents.tools import execute_native_agent
+
+    class FakeSession:
+        def __init__(self):
+            self.added = []
+            self.flush_calls = 0
+            self.commit_calls = 0
+
+        def add(self, item):
+            self.added.append(item)
+
+        async def flush(self):
+            self.flush_calls += 1
+            for item in self.added:
+                if getattr(item, "id", None) is None:
+                    item.id = 321
+
+        async def refresh(self, item):
+            return None
+
+        async def commit(self):
+            self.commit_calls += 1
+            raise AssertionError("Native actions must not commit outside the chat transaction.")
+
+    db = FakeSession()
+    trace = []
+    answer = await execute_native_agent(
+        "task", "add task Write regression tests", 7, db, trace=trace
+    )
+
+    assert "Task created. ID #321" in answer
+    assert db.flush_calls == 1
+    assert db.commit_calls == 0
+    assert trace == [{
+        "tool": "task.create",
+        "operation": "create",
+        "status": "completed",
+        "verified": True,
+        "attempts": 1,
+    }]
