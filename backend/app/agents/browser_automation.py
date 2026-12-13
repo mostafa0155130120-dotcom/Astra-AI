@@ -128,7 +128,7 @@ def validate_action(
                 raise BrowserPolicyError("A bounded page selector is required.")
         if action.kind in {BrowserActionKind.FILL, BrowserActionKind.SELECT_OPTION, BrowserActionKind.PRESS}:
             if action.value is None or len(action.value) > MAX_INPUT_LENGTH:
-                raise BrowserPolicyError("A bounded action value is required.")
+                raise BrowserPolicyError("A bounded input value is required.")
         elif action.value is not None:
             raise BrowserPolicyError("This browser action does not accept an input value.")
 
