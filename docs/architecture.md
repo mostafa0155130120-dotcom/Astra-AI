@@ -10,13 +10,13 @@ Astra is split into a Next.js web client and a FastAPI API. The web client calls
 4. The supervisor honors an explicitly selected agent or routes the message by intent.
 5. Task and Memory requests can execute scoped database actions directly. Research, Coding, RAG, Email, Data Analyst, and Browser requests receive specialist instructions and relevant deterministic context/tools.
 6. The Gemini adapter generates the final natural-language response when configured.
-7. Conversation messages and agent-run metadata are persisted.
+7. A bounded window of recent messages from the same user-owned conversation is supplied to the agent; follow-up document retrieval also incorporates recent user turns.\n8. Conversation messages and agent-run metadata are persisted.
 
 ## Specialist boundaries
 
 - Research uses search snippets as leads, not verified page contents.
 - Coding parses supplied Python snippets statically; it never executes untrusted code.
-- RAG retrieves only the authenticated user's uploaded document chunks and supplies source labels. PDF, DOCX, TXT, CSV, and XLSX uploads are supported; XLSX currently ingests only the active worksheet.
+- RAG retrieves only the authenticated user's uploaded document chunks and supplies source labels. PDF, DOCX, TXT, CSV, and XLSX uploads are supported; XLSX ingestion and profiling cover every non-empty worksheet.
 - Task and Memory database queries are scoped to the authenticated user.
 - Email drafts messages. When Gmail OAuth is configured, a user can connect an account and send from the explicit confirmation form. Refresh tokens are encrypted at rest; the integration requests gmail.send and basic OpenID/email identity scopes only.
 - Data Analyst uses bounded deterministic CSV/XLSX profiling rather than arbitrary code execution; XLSX analysis is limited to the active worksheet.
