@@ -167,3 +167,20 @@ def extract_task_items(text: str, limit: int = 10) -> list[str]:
         if len(items) >= limit:
             break
     return items
+
+
+
+def filter_new_task_items(items: list[str], existing_descriptions: list[str]) -> list[str]:
+    """Skip tasks already present for this user, independent of status or letter case."""
+    def normalize(value: str) -> str:
+        return re.sub(r"[^\w\u0600-\u06FF]+", " ", (value or "").casefold()).strip()
+
+    existing = {normalize(value) for value in existing_descriptions if normalize(value)}
+    unique_new = []
+    seen = set()
+    for item in items:
+        key = normalize(item)
+        if key and key not in existing and key not in seen:
+            seen.add(key)
+            unique_new.append(item)
+    return unique_new
