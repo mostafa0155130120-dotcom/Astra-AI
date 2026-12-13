@@ -307,6 +307,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         agent_message = payload.message
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
         agents_used = [effective_agent]
+        workflow_trace = []
+        workflow_status = "completed"
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
@@ -363,11 +365,13 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
             agents_used = result.get("agents_used", [effective_agent])
+            workflow_trace = result.get("workflow_trace", [])
+            workflow_status = result.get("workflow_status", "completed")
         run.status = "completed"
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
-        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"response":answer}
+        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"workflow_status":workflow_status,"response":answer}
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
