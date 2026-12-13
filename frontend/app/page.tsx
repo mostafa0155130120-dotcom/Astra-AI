@@ -8,6 +8,7 @@ type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
+type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
 type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
 const agents = [
   { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
@@ -91,7 +92,10 @@ export default function Home() {
           if (check.ok) {
             if (!active) return;
             setToken(savedToken);
-            if (active) await refreshWorkspace(savedToken);
+            if (active) {
+              await refreshWorkspace(savedToken);
+              await restoreActiveConversation(savedToken);
+            }
             return;
           }
           sessionStorage.removeItem("astra_guest_token");
@@ -103,6 +107,7 @@ export default function Home() {
         sessionStorage.setItem("astra_guest_token", data.access_token);
         setToken(data.access_token);
         await refreshWorkspace(data.access_token);
+        await restoreActiveConversation(data.access_token);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Could not start Astra");
       }
@@ -194,6 +199,7 @@ export default function Home() {
       sessionStorage.setItem("astra_guest_token", data.access_token);
       setToken(data.access_token);
       await refreshWorkspace(data.access_token);
+      await restoreActiveConversation(data.access_token);
     } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
     finally { setBusy(false); }
   }
@@ -290,6 +296,38 @@ export default function Home() {
     }
   }
 
+  async function restoreActiveConversation(accessToken: string) {
+    const savedConversationId = Number(sessionStorage.getItem("astra_active_conversation_id"));
+    if (!Number.isSafeInteger(savedConversationId) || savedConversationId <= 0) return;
+    try {
+      const headers = { Authorization: "Bearer " + accessToken };
+      const [messagesRes, runsRes] = await Promise.all([
+        fetch("/api/conversations/" + savedConversationId + "/messages", { headers }),
+        fetch("/api/conversations/" + savedConversationId + "/agent-runs", { headers }),
+      ]);
+      if (messagesRes.status === 404 || runsRes.status === 404) {
+        sessionStorage.removeItem("astra_active_conversation_id");
+        return;
+      }
+      const [messageRows, runs] = await Promise.all([
+        readApiResponse<Message[]>(messagesRes),
+        readApiResponse<ConversationRun[]>(runsRes),
+      ]);
+      if (!messagesRes.ok || !runsRes.ok) throw new Error("Could not restore conversation");
+      setConversationId(savedConversationId);
+      setMessages(messageRows.map(item => ({ role: item.role, content: item.content })));
+      if (runs.length > 0) {
+        await loadToolExecutionHistory(runs[0].run_id, accessToken);
+      } else {
+        setToolHistory(null);
+        setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
+      }
+    } catch {
+      setToolHistory(null);
+      setToolHistoryNotice("تعذر استعادة المحادثة وسجل التنفيذ.");
+    }
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault(); if(!input.trim() || busy) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
@@ -298,6 +336,11 @@ export default function Home() {
       const data=await readApiResponse(res);
       if (!res.ok) {
         const failedRunId = Number(res.headers.get("X-Agent-Run-ID"));
+        const failedConversationId = Number(res.headers.get("X-Agent-Conversation-ID"));
+        if (Number.isSafeInteger(failedConversationId) && failedConversationId > 0) {
+          setConversationId(failedConversationId);
+          sessionStorage.setItem("astra_active_conversation_id", String(failedConversationId));
+        }
         if (Number.isSafeInteger(failedRunId) && failedRunId > 0) {
           await loadToolExecutionHistory(failedRunId, token);
         }
@@ -313,7 +356,9 @@ export default function Home() {
         setGmailApproval(data.email_approval);
         setGmailNotice("Astra prepared an email approval. Review the exact message in the Gmail panel before sending.");
       }
-      setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
+      setConversationId(data.conversation_id);
+      sessionStorage.setItem("astra_active_conversation_id", String(data.conversation_id));
+      setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
   }
