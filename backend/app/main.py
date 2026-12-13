@@ -765,8 +765,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": file_type,
             "page_number": chunk.page_number,
             "content": chunk.content,
-            "embedding": chunk.embedding,
-            "embedding_model": chunk.embedding_model,
+            "embedding": getattr(chunk, "embedding", None),
+            "embedding_model": getattr(chunk, "embedding_model", None),
         }
         for chunk, filename, file_type in result.all()
     ]
