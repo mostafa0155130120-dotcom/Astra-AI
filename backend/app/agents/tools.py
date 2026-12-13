@@ -83,7 +83,7 @@ async def execute_native_agent(
                 raise RuntimeError("Task completion could not be verified after flush.")
             return _localized(text, f"تم إنجاز المهمة #{task.id}: {task.description}", f"Task #{task.id} completed: {task.description}")
 
-        delete_match = re.search(r"(?:delete|remove|cancel)\s+task\s+#?\s*(\d+)|(?:احذف|امسح|الغِ|الغي)\s+(?:المهمة|مهمة)\s*#?\s*(\d+)", lowered)
+        delete_match = re.match(r"^(?:please\s+)?(?:delete|remove|cancel)\s+task\s+#?\s*(\d+)|^(?:احذف|امسح|الغِ|الغي)\s+(?:المهمة|مهمة)\s*#?\s*(\d+)", lowered)
         if delete_match:
             if not can_execute_with_explicit_intent("task.delete", explicit_intent=True):
                 raise PermissionError("Task deletion is not permitted by the tool policy.")
@@ -141,7 +141,7 @@ async def execute_native_agent(
             heading = _localized(text, "المعلومات المحفوظة:", "Saved information:")
             return heading + "\n" + "\n".join(f"• #{item.id} [{item.category}] {item.content}" for item in memories)
 
-        delete_match = re.search(r"(?:delete|remove|forget)\s+memory\s+#?\s*(\d+)|(?:احذف|امسح|انسى|انسَ)\s+(?:الذاكرة|المعلومة|ذكرى)\s*#?\s*(\d+)", lowered)
+        delete_match = re.match(r"^(?:please\s+)?(?:delete|remove|forget)\s+memory\s+#?\s*(\d+)|^(?:احذف|امسح|انسى|انسَ)\s+(?:الذاكرة|المعلومة|ذكرى)\s*#?\s*(\d+)", lowered)
         if delete_match:
             if not can_execute_with_explicit_intent("memory.delete", explicit_intent=True):
                 raise PermissionError("Memory deletion is not permitted by the tool policy.")
