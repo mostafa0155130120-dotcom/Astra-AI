@@ -167,7 +167,7 @@ async def create_browser_action_plan(
         "actions": actions,
         "requires_approval_indexes": [
             index for index, item in enumerate(actions)
-            if action_requires_approval(BrowserActionPayload.model_validate(item).to_action())
+            if action_requires_approval(BrowserActionPayload.model_validate(item).to_action().kind)
         ],
         "auto_execution": False,
     }
