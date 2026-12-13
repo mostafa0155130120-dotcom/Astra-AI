@@ -32,6 +32,7 @@ class FakeApprovalDb:
 async def test_gmail_unverifiable_provider_result_is_not_reported_as_sent(
     monkeypatch, provider_result
 ):
+    monkeypatch.setattr(main_module.settings, "gmail_send_enabled", True)
     approval = SimpleNamespace(
         id=41,
         user_id=8,
@@ -81,6 +82,7 @@ async def test_gmail_unverifiable_provider_result_is_not_reported_as_sent(
 
 @pytest.mark.asyncio
 async def test_gmail_verified_provider_result_records_message_id(monkeypatch):
+    monkeypatch.setattr(main_module.settings, "gmail_send_enabled", True)
     approval = SimpleNamespace(
         id=42,
         user_id=8,
