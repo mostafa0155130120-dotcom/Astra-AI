@@ -460,6 +460,8 @@ def test_task_persistence_accepts_affirmative_explicit_requests(message):
         "Never create tasks from these findings",
         "Should I create tasks from this research?",
         "Please don't turn findings into tasks",
+        "Avoid adding tasks from these findings",
+        "Continue without creating tasks",
         "متعملش مهام من النتائج",
         "مش عايزك تعمل مهام من البحث",
         "هل أعمل مهام من النتائج؟",
