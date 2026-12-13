@@ -283,10 +283,12 @@ async def coordinator_node(state: AstraState) -> AstraState:
         )
         workflow_status = "partial"
     quality_checks = validate_research_citations(response, research_sources)
-    if quality_checks["invalid_citations"] or quality_checks["unverified_urls"]:
+    if quality_checks["invalid_citations"] or quality_checks.get("snippet_only_citations") or quality_checks["unverified_urls"]:
         warnings = []
         if quality_checks["invalid_citations"]:
             warnings.append("unmatched citation markers: " + ", ".join(quality_checks["invalid_citations"]))
+        if quality_checks.get("snippet_only_citations"):
+            warnings.append("snippet-only citations: " + ", ".join(quality_checks["snippet_only_citations"]))
         if quality_checks["unverified_urls"]:
             warnings.append("URLs not present in retrieved research sources: " + ", ".join(quality_checks["unverified_urls"]))
         response += "\n\nSource verification warning: " + "; ".join(warnings) + ". These references were not verified against the retrieved source set."
@@ -314,11 +316,26 @@ def validate_research_citations(response: str, sources: list[dict[str, str]]) ->
         (url.rstrip(".,;:!?)]}") for url in urls
          if url.rstrip(".,;:!?)]}") not in source_urls)
     )
+    snippet_only_citations = sorted(
+        f"[S{number}]"
+        for number in citations
+        if f"S{number}" in source_ids
+        and (
+            sources[int(number) - 1].get("status") != "page_fetched"
+            or not sources[int(number) - 1].get("content")
+        )
+    )
+    status = (
+        "no_sources" if not sources
+        else "warning" if invalid_citations or unverified_urls or snippet_only_citations
+        else "passed"
+    )
     return {
-        "status": "passed" if not invalid_citations and not unverified_urls else "warning",
+        "status": status,
         "sources_checked": len(sources),
         "citations_found": len(citations),
         "invalid_citations": invalid_citations,
+        "snippet_only_citations": snippet_only_citations,
         "unverified_urls": unverified_urls,
     }
 
@@ -368,8 +385,11 @@ async def agent_node(state: AstraState) -> AstraState:
     result = {"response": response, "agent": agent}
     if agent == "research":
         quality_checks = validate_research_citations(response, research_sources)
-        if quality_checks["invalid_citations"] or quality_checks["unverified_urls"]:
-            response += "\\n\\nSource verification warning: some citation markers or URLs could not be matched to the retrieved source records."
+        if quality_checks["invalid_citations"] or quality_checks.get("snippet_only_citations") or quality_checks["unverified_urls"]:
+            response += "\\n\\nSource verification warning: some citations are unsupported, snippet-only, or could not be matched to the retrieved source records."
+            result["response"] = response
+        elif quality_checks["status"] == "no_sources":
+            response += "\\n\\nSource verification note: no usable sources were retrieved, so current claims could not be source-checked."
             result["response"] = response
         result["research_sources"] = research_sources
         result["quality_checks"] = quality_checks
