@@ -56,3 +56,15 @@ async def test_task_delete_does_not_claim_success_when_id_is_missing():
     assert db.deleted is None
     assert db.commits == 0
     assert "could not find" in response.lower()
+
+@pytest.mark.asyncio
+async def test_task_planning_falls_through_to_the_task_llm_agent():
+    db = FakeDb()
+    response = await execute_native_agent(
+        "task",
+        "Plan a weekly study schedule for AI and German",
+        5,
+        db,
+    )
+    assert response is None
+    assert db.commits == 0
