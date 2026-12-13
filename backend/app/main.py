@@ -896,7 +896,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         except Exception:
             logger.exception("Could not persist terminal AgentRun failure state")
             await db.rollback()
-        raise HTTPException(status_code=502, detail="Agent execution failed")
+        raise HTTPException(status_code=502, detail="Agent execution failed", headers={"X-Agent-Run-ID": str(run_id)})
 
 @app.get("/conversations")
 async def conversations(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
