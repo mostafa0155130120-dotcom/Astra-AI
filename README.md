@@ -27,7 +27,7 @@ The agents have distinct instructions and tool paths, but share a LangGraph supe
 ## Quick start
 
 1. Copy .env.example to .env and set a long random SECRET_KEY.
-2. Set GOOGLE_API_KEY to enable Gemini responses and optional dense document embeddings. Embeddings use GEMINI_EMBEDDING_MODEL (default gemini-embedding-001) and GEMINI_EMBEDDING_DIMENSIONS (default 768).
+2. Set GOOGLE_API_KEY to enable Gemini responses and optional dense document embeddings. Embeddings use EMBEDDING_MODEL (default gemini-embedding-001) and EMBEDDING_DIMENSIONS (default 768).
 3. Start services: docker compose up --build.
 4. Open the web app at http://localhost:3000 and API docs at http://localhost:8000/docs.
 
