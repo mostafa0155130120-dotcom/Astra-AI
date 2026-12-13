@@ -151,6 +151,105 @@ def _table_rows_from_chunks(chunks: list) -> list[list[str]]:
     return legacy
 
 
+def _apply_explicit_filters(
+    headers: list[str], records: list[list[str]], query: str
+) -> tuple[list[list[str]], list[str]]:
+    """Apply only filters that explicitly name a column and comparison value."""
+    normalized_query = _normalize_query(query)
+    filters = []
+    for index, header in enumerate(headers):
+        normalized_header = _normalize_query(header)
+        if not normalized_header:
+            continue
+        pattern = (
+            r"(?<!\w)" + re.escape(normalized_header)
+            + r"\s*(>=|<=|!=|=|>|<|\bis\b|\bequals?\b|يساوي)\s*([^,;؟?]+)"
+        )
+        match = re.search(pattern, normalized_query)
+        if not match:
+            continue
+        operator = match.group(1)
+        raw_value = match.group(2).strip()
+        raw_value = re.split(
+            r"\s+(?:and|or|by|per|حسب|و|ثم)\s+",
+            raw_value,
+            maxsplit=1,
+        )[0].strip().strip("'\"")
+        if not raw_value:
+            continue
+        filters.append((index, header, operator, raw_value))
+
+    filtered = records
+    descriptions = []
+    for index, header, operator, expected in filters:
+        def matches(row):
+            if index >= len(row):
+                return False
+            actual = str(row[index]).strip()
+            actual_number, expected_number = _number(actual), _number(expected)
+            if actual_number is not None and expected_number is not None:
+                return {
+                    "=": actual_number == expected_number,
+                    "is": actual_number == expected_number,
+                    "equals": actual_number == expected_number,
+                    "equal": actual_number == expected_number,
+                    "يساوي": actual_number == expected_number,
+                    "!=": actual_number != expected_number,
+                    ">": actual_number > expected_number,
+                    "<": actual_number < expected_number,
+                    ">=": actual_number >= expected_number,
+                    "<=": actual_number <= expected_number,
+                }[operator]
+            if operator in {"=", "is", "equal", "equals", "يساوي"}:
+                return actual.casefold() == expected.casefold()
+            if operator == "!=":
+                return actual.casefold() != expected.casefold()
+            return False
+
+        filtered = [row for row in filtered if matches(row)]
+        descriptions.append(f"{header} {operator} {expected}")
+
+    return filtered, descriptions
+
+
+def _top_n_request(query: str) -> int | None:
+    normalized = _normalize_query(query)
+    patterns = (
+        r"\btop\s+(\d{1,2})\b",
+        r"\b(?:highest|largest|best)\s+(\d{1,2})\b",
+        r"\b(?:أعلى|اعلى|اكبر|أكبر|افضل|أفضل)\s+(\d{1,2})\b",
+        r"\b(?:اول|أول)\s+(\d{1,2})\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized)
+        if match:
+            return min(max(int(match.group(1)), 1), 50)
+    return None
+
+
+def _top_n_column(headers: list[str], query: str) -> int | None:
+    normalized_query = _normalize_query(query)
+    matches = [
+        (index, _normalize_query(header))
+        for index, header in enumerate(headers)
+        if _normalize_query(header)
+        and re.search(r"(?<!\w)" + re.escape(_normalize_query(header)) + r"(?!\w)", normalized_query)
+    ]
+    if not matches:
+        return None
+    # Prefer the last named column after the ranking cue (e.g. "top 5 by score").
+    cue_positions = [
+        normalized_query.find(cue)
+        for cue in ("top", "highest", "largest", "best", "أعلى", "اعلى", "اكبر", "أكبر", "افضل", "أفضل")
+        if cue in normalized_query
+    ]
+    if cue_positions:
+        after = [item for item in matches if normalized_query.find(item[1]) > min(cue_positions)]
+        if after:
+            matches = after
+    return max(matches, key=lambda item: normalized_query.find(item[1]))[0]
+
+
 def answer_table_question(filename: str, rows: list[list[str]], query: str) -> str:
     """Compute explicit single-column aggregates, optionally grouped by a named category."""
     if len(rows) < 2:
@@ -178,6 +277,27 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
     if operation is None:
         return ""
     records = [row for row in rows[1:] if any(str(value).strip() for value in row)]
+    records, applied_filters = _apply_explicit_filters(headers, records, query)
+    top_n = _top_n_request(query)
+    if top_n is not None:
+        sort_index = _top_n_column(headers, query)
+        if sort_index is None:
+            return (
+                f"Deterministic selection for {filename} was not run: name the ranking column, "
+                f"for example 'top 5 by Score'. Available columns: {', '.join(headers[:30])}."
+            )
+        if not any(sort_index < len(row) and _number(str(row[sort_index])) is not None for row in records):
+            return f"Deterministic selection for {filename} was not run: '{headers[sort_index]}' has no numeric values to rank."
+        records = sorted(
+            records,
+            key=lambda row: _number(str(row[sort_index])) if sort_index < len(row) and _number(str(row[sort_index])) is not None else float('-inf'),
+            reverse=True,
+        )[:top_n]
+        selection = [f"Top {len(records)} rows ranked by {headers[sort_index]}"]
+        if applied_filters:
+            selection.append("Filters: " + "; ".join(applied_filters))
+        selection.extend([" | ".join(headers), *[" | ".join(row[index] if index < len(row) else "" for index in range(len(headers))) for row in records]])
+        return "\n".join(selection)
     if operation == "count" and not matched_columns:
         return f"Deterministic calculation for {filename}: row count = {len(records)}."
     if not matched_columns:
@@ -219,6 +339,7 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
         label = f"maximum (source row {row_index})"
     output = [
         f"Deterministic calculation for {filename}:",
+        *(["- Applied filters: " + "; ".join(applied_filters)] if applied_filters else []),
         f"- Column: {headers[target_index]}",
         f"- Operation: {label}",
         f"- Result: {result:.8g}",
