@@ -65,3 +65,11 @@ button,input{font:inherit}.shell{max-width:1120px;margin:0 auto;padding:28px 22p
 .conversation-actions button:disabled{opacity:.35;cursor:not-allowed}
 .conversation-rename{display:flex;align-items:center;gap:4px;width:100%;min-width:0}
 .conversation-rename input{flex:1}
+
+
+.run-document-sources{margin-top:12px;padding:10px;border:1px solid #253149;border-radius:10px;background:#111a2b}
+.run-document-sources>strong{font-size:12px}
+.run-document-sources ul{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:7px}
+.run-document-sources li{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;font-size:11px}
+.run-document-sources li span{overflow-wrap:anywhere}
+.run-document-sources li small{flex-shrink:0;color:var(--muted);font-size:10px;text-align:end}
