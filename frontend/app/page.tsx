@@ -8,6 +8,8 @@ type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
+type RunDocumentSource = { document_id: number | null; filename: string; file_type: string; page_numbers: number[]; chunk_count: number; created_at: string };
+type RunDocumentSources = { run_id: number; document_sources: RunDocumentSource[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
 type ConversationItem = { id: number; title: string; created_at: string };
 type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
@@ -47,6 +49,7 @@ export default function Home() {
   const [conversationId,setConversationId] = useState<number|undefined>();
   const [toolHistory,setToolHistory] = useState<ToolExecutionHistory | null>(null);
   const [toolHistoryNotice,setToolHistoryNotice] = useState("");
+  const [runDocumentSources,setRunDocumentSources] = useState<RunDocumentSource[]>([]);
   const [conversationRuns,setConversationRuns] = useState<ConversationRun[]>([]);
   const [selectedRunId,setSelectedRunId] = useState<number | undefined>();
   const [conversations,setConversations] = useState<ConversationItem[]>([]);
@@ -310,15 +313,24 @@ export default function Home() {
 
   async function loadToolExecutionHistory(runId: number, accessToken: string) {
     try {
-      const historyRes = await fetch("/api/agent-runs/" + runId + "/tool-executions", {
-        headers: { Authorization: "Bearer " + accessToken },
-      });
+      const headers = { Authorization: "Bearer " + accessToken };
+      const [historyRes, sourcesRes] = await Promise.all([
+        fetch("/api/agent-runs/" + runId + "/tool-executions", { headers }),
+        fetch("/api/agent-runs/" + runId + "/document-sources", { headers }),
+      ]);
       const historyData = await readApiResponse<ToolExecutionHistory>(historyRes);
       if (!historyRes.ok) throw new Error("Could not load tool execution history");
       setToolHistory(historyData);
+      if (sourcesRes.ok) {
+        const sourcesData = await readApiResponse<RunDocumentSources>(sourcesRes);
+        setRunDocumentSources(sourcesData.document_sources || []);
+      } else {
+        setRunDocumentSources([]);
+      }
       setToolHistoryNotice("");
     } catch {
       setToolHistory(null);
+      setRunDocumentSources([]);
       setToolHistoryNotice("تعذر تحميل سجل تنفيذ الأدوات لهذه المحادثة.");
     }
   }
@@ -450,6 +462,7 @@ export default function Home() {
     setConversationRuns([]);
     setSelectedRunId(undefined);
     setToolHistory(null);
+    setRunDocumentSources([]);
     setToolHistoryNotice("");
     setError("");
   }
@@ -624,6 +637,7 @@ export default function Home() {
             </select>}
             {toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}
           </div>
+          {runDocumentSources.length > 0 && <div className="run-document-sources"><strong>المستندات المستخدمة في هذا التشغيل</strong><ul>{runDocumentSources.map((source,index)=><li key={source.document_id ?? source.filename + index}><span>{source.filename}</span><small>{source.file_type.toUpperCase()} · {source.chunk_count} مقطع{source.page_numbers.length ? " · صفحات: " + source.page_numbers.join(", ") : ""}</small></li>)}</ul></div>}
           {toolHistoryNotice ? <p className="tool-history-empty" dir="auto">{toolHistoryNotice}</p> : toolHistory?.tool_executions.length === 0 ? <p className="tool-history-empty">لم يتم تسجيل أي استدعاء أدوات في هذا التشغيل.</p> : <ol className="tool-history-list">{toolHistory?.tool_executions.map(item => <li key={item.id}>
             <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><span className="tool-history-status">{item.status}</span></div>
             <div className="tool-history-meta"><span>الحالة: {item.status}</span><span>{item.verified ? "تم التحقق" : "غير متحقق"}</span><span>المحاولات: {item.attempts}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
