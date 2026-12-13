@@ -156,3 +156,19 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
     assert db.commits == 1
     assert captured["approved_indexes"] == {0}
     assert captured["user_id"] == "5"
+
+@pytest.mark.asyncio
+async def test_browser_approval_can_be_rejected_without_running_provider():
+    approval = SimpleNamespace(
+        id=91,
+        action="browser.action",
+        approved=None,
+        payload={"session_id": 23, "action_digest": "opaque"},
+        created_at=datetime.now(timezone.utc),
+    )
+    db = FakeDb([approval])
+    result = await browser_api.reject_browser_action(91, db, SimpleNamespace(id=5))
+    assert result["status"] == "rejected"
+    assert approval.approved is False
+    assert approval.action == "browser.action.rejected"
+    assert db.commits == 1
