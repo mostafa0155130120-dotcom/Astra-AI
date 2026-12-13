@@ -426,7 +426,7 @@ async def prepare_email_approval_from_agent(message: str, draft: str, user_id: i
         return None
 
     recipients = list(dict.fromkeys(re.findall(
-        r"(?<![\\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}(?![\\w.-])",
+        r"(?<![\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w.-])",
         message or "",
         flags=re.IGNORECASE,
     )))
@@ -655,13 +655,13 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         "verified": True,
                         "attempts": 1,
                     })
-                    answer += "\\n\\nEmail draft prepared for your review. No email has been sent; approve the exact recipients, subject, and body in the Gmail panel."
+                    answer += "\n\nEmail draft prepared for your review. No email has been sent; approve the exact recipients, subject, and body in the Gmail panel."
                 elif email_approval["status"] == "needs_recipient":
-                    answer += "\\n\\nPlease include the recipient's email address. I have not created an approval or sent anything."
+                    answer += "\n\nPlease include the recipient's email address. I have not created an approval or sent anything."
                 elif email_approval["status"] == "gmail_not_connected":
-                    answer += "\\n\\nConnect your Gmail account first. I have not created an approval or sent anything."
+                    answer += "\n\nConnect your Gmail account first. I have not created an approval or sent anything."
                 elif email_approval["status"] == "draft_unavailable":
-                    answer += "\\n\\nI could not safely structure the draft for approval. Nothing was sent; please review and prepare it in the Gmail panel."
+                    answer += "\n\nI could not safely structure the draft for approval. Nothing was sent; please review and prepare it in the Gmail panel."
         run.status = workflow_status if workflow_status in {"partial", "failed"} else "completed"
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
