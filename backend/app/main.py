@@ -313,7 +313,10 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         workflow_status = "completed"
         quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "snippet_only_citations": [], "unverified_urls": []}
         task_creation = {"status": "not_requested", "created_count": 0, "tasks": []}
-        native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
+        tool_trace = []
+        native_answer = await execute_native_agent(
+            effective_agent, payload.message, user.id, db, trace=tool_trace
+        )
         if native_answer is not None:
             answer = native_answer
             run.agent = effective_agent
@@ -398,6 +401,20 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     created.append(item)
                 if created:
                     await db.flush()
+                    verified = all(
+                        item.id is not None and item.user_id == user.id
+                        for item in created
+                    )
+                    if not verified:
+                        raise RuntimeError("Persisted workflow tasks could not be verified after flush.")
+                    tool_trace.append({
+                        "tool": "task.create_from_plan",
+                        "operation": "batch_create",
+                        "status": "completed",
+                        "verified": True,
+                        "attempts": 1,
+                        "result_count": len(created),
+                    })
                     task_creation = {
                         "status": "created",
                         "created_count": len(created),
@@ -410,6 +427,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         f"• #{item.id} — {item.description}" for item in created
                     )
                 elif task_items:
+                    tool_trace.append({
+                        "tool": "task.create_from_plan",
+                        "operation": "batch_create",
+                        "status": "skipped_duplicates",
+                        "verified": True,
+                        "attempts": 1,
+                        "result_count": 0,
+                    })
                     task_creation = {"status": "already_exists", "created_count": 0, "tasks": []}
                     answer += "\n\nThese tasks are already in your task list, so I didn't add duplicates."
                 else:
@@ -419,7 +444,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
-        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"response":answer}
+        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"response":answer}
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
