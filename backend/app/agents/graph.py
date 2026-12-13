@@ -10,7 +10,7 @@ AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst"
 
 def extract_url(message: str) -> str | None:
     match = re.search(r'https?://[^\s<>"\]]+', message or "", re.IGNORECASE)
-    return match.group(0).rstrip(".,;:!?،؛؟") if match else None
+    return match.group(0).rstrip(".,;:!?،؛؟)]}") if match else None
 
 
 def route(state: AstraState | str) -> str:
