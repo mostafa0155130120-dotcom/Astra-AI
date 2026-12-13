@@ -229,6 +229,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
             "message": original_request + handoff_context,
         }
         attempt = 0
+        retry_reason = None
         while attempt < AGENT_RETRY_ATTEMPTS:
             attempt += 1
             try:
@@ -248,6 +249,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
                     "agent": specialist,
                     "status": "completed",
                     "attempts": str(attempt),
+                    **({"retry_reason": retry_reason} if retry_reason else {}),
                 })
                 handoff_context += (
                     f"\n\nHandoff from Astra {specialist}:\n"
@@ -266,6 +268,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
                 break
             except Exception as error:
                 if _retryable_agent_error(error) and attempt < AGENT_RETRY_ATTEMPTS:
+                    retry_reason = "transient_connection_error"
                     continue
                 workflow_trace.append({
                     "agent": specialist,
