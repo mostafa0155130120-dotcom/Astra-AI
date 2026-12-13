@@ -123,7 +123,7 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
     suffix = Path(filename).suffix.lower()
     if suffix not in {".pdf", ".txt", ".docx", ".csv", ".xlsx"}:
         raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV, XLSX")
-    raw = await file.read()
+    raw = await file.read(10 * 1024 * 1024 + 1)
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
     pages = []
@@ -209,6 +209,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
         .join(UserDocument, DocumentChunk.document_id == UserDocument.id)
         .where(DocumentChunk.user_id == user_id, UserDocument.user_id == user_id)
         .order_by(DocumentChunk.document_id, DocumentChunk.id)
+        .limit(5000)
     )
     chunks = [
         {
