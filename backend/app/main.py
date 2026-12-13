@@ -1168,8 +1168,10 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     document_sources: list[dict] = []
     try:
         agent_message = payload.message
-        effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
-        workflow_plan = build_collaboration_plan(payload.message) if payload.selected_agent == "auto" else []
+        # Agent selection is always automatic. The legacy selected_agent request field
+        # is intentionally ignored so clients cannot bypass orchestration or force a specialist.
+        effective_agent = route(payload.message)
+        workflow_plan = build_collaboration_plan(payload.message)
         required_agents = set(workflow_plan)
         agents_used = [effective_agent]
         workflow_trace = []
