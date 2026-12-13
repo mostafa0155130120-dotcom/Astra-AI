@@ -57,3 +57,11 @@ Read docs/implementation-status.md, docs/architecture.md, and docs/production-re
 - Carry section/table provenance into document previews, search results, RAG context, and the per-run retrieval explanation without exposing embeddings.
 - Keep current file-size limits, authenticated owner filters, lexical fallback, and explicit scanned-PDF/OCR limitation.
 - Add focused tests for heading/page attribution, row-to-header preservation, and bounded paragraph splitting.
+
+
+### Parent-child retrieval context expansion
+- Retrieve precise child chunks with the existing dense/lexical hybrid ranker, then attach up to two nearby chunks on either side from the same document and structural section (or same page for unsectioned text).
+- Keep matched evidence separate from neighbouring context in the prompt; enforce a per-hit context character budget and preserve child chunk IDs, related chunk IDs, and source pages for provenance.
+- Never expand across document IDs, section boundaries, or paragraph/table-row types. Summary requests retain their existing whole-document path.
+- Expose the number of additional context chunks and their pages in run-level source history and the frontend retrieval explanation.
+- Add regression tests for same-section expansion, document/section/page boundaries, and context size limits.
