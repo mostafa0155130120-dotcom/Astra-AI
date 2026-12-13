@@ -180,7 +180,7 @@ def test_research_citation_verifier_accepts_only_retrieved_source_ids_and_urls()
     from app.agents.graph import validate_research_citations
 
     sources = [
-        {"url": "https://trusted.example/article", "status": "page_fetched"},
+        {"url": "https://trusted.example/article", "status": "page_fetched", "content": "Fetched article text"},
         {"url": "https://other.example/report", "status": "snippet_only"},
     ]
     valid = validate_research_citations(
