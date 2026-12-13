@@ -31,3 +31,15 @@ class GmailSendRequest(BaseModel):
     to: list[EmailStr] = Field(min_length=1, max_length=20)
     subject: str = Field(min_length=1, max_length=998)
     body: str = Field(min_length=1, max_length=50000)
+
+
+class BrowserSessionCreate(BaseModel):
+    allowed_domains: list[str] = Field(min_length=1, max_length=10)
+
+
+class BrowserSessionResponse(BaseModel):
+    session_id: int
+    status: str
+    allowed_domains: list[str]
+    can_execute: bool = False
+    message: str
