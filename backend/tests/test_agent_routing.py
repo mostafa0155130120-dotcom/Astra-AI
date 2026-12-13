@@ -14,3 +14,13 @@ def test_arabic_memory_request_routes_to_memory():
 
 def test_arabic_data_request_routes_to_data_analyst():
     assert route({"message":"حلل البيانات الموجودة في الملف"}) == "data_analyst"
+
+
+def test_response_language_detects_arabic():
+    from app.agents.graph import response_language
+    assert response_language("اشرحلي الـ RAG بالتفصيل") == "Arabic"
+
+
+def test_response_language_detects_english():
+    from app.agents.graph import response_language
+    assert response_language("Explain retrieval augmented generation") == "English"
