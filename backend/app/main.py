@@ -17,6 +17,7 @@ from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired
+from app.agents.tool_registry import get_tool_policy
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -80,6 +81,9 @@ async def gmail_send(payload: GmailSendRequest, db: AsyncSession = Depends(get_d
 @app.post("/integrations/gmail/approvals")
 async def create_gmail_approval(payload: GmailSendRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     """Store a prepared email as pending; creating it never sends the message."""
+    policy = get_tool_policy("gmail.send")
+    if policy is None or not policy.enabled or not policy.requires_approval:
+        raise HTTPException(status_code=403, detail="Gmail sending is unavailable without an enabled approval policy")
     connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
     if connection is None:
         raise HTTPException(status_code=409, detail="Connect a Gmail account before preparing an email for approval")
@@ -136,6 +140,9 @@ async def list_gmail_approvals(db: AsyncSession = Depends(get_db), user: User = 
 @app.post("/integrations/gmail/approvals/{approval_id}/approve")
 async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     """Consume one explicit approval before sending; a consumed approval can never be replayed."""
+    policy = get_tool_policy("gmail.send")
+    if policy is None or not policy.enabled or not policy.requires_approval:
+        raise HTTPException(status_code=403, detail="Gmail sending is unavailable without an enabled approval policy")
     approval = await db.scalar(
         select(Approval)
         .where(Approval.id == approval_id, Approval.user_id == user.id)
@@ -411,6 +418,9 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
 
 
 async def prepare_email_approval_from_agent(message: str, draft: str, user_id: int, db: AsyncSession):
+    policy = get_tool_policy("gmail.send")
+    if policy is None or not policy.enabled or not policy.requires_approval:
+        return {"status": "approval_policy_unavailable"}
     """Turn an explicit send request into a pending, user-approved Gmail action; never send here."""
     lowered = " ".join((message or "").lower().split())
     send_phrases = (
