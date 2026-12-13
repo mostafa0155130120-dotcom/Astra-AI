@@ -9,6 +9,8 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
+import time
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
 
@@ -139,11 +141,36 @@ def _parse_and_pin(url: str):
     return scheme, host, port, pinned_ip, target
 
 
+def _abort_connection(connection):
+    """Interrupt an in-flight socket operation from the deadline timer."""
+    sock = getattr(connection, "sock", None)
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
 def _extract_page(url: str) -> dict[str, str]:
-    scheme, host, port, pinned_ip, target = _parse_and_pin(url)
-    connection_type = _PinnedHTTPSConnection if scheme == "https" else _PinnedHTTPConnection
-    connection = connection_type(host, port, pinned_ip, CONNECT_TIMEOUT_SECONDS)
+    deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
+    connection = None
+    timer = None
     try:
+        scheme, host, port, pinned_ip, target = _parse_and_pin(url)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("The webpage fetch deadline expired.")
+        connection_type = _PinnedHTTPSConnection if scheme == "https" else _PinnedHTTPConnection
+        connection = connection_type(host, port, pinned_ip, min(CONNECT_TIMEOUT_SECONDS, remaining))
+        # Per-operation socket timeouts alone permit slow-drip responses. This
+        # timer enforces one absolute deadline and shuts down an active socket.
+        timer = threading.Timer(remaining, _abort_connection, args=(connection,))
+        timer.daemon = True
+        timer.start()
         host_header = f"[{host}]" if ":" in host else host
         connection.request(
             "GET",
@@ -156,6 +183,11 @@ def _extract_page(url: str) -> dict[str, str]:
                 "Connection": "close",
             },
         )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("The webpage fetch deadline expired.")
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining)
         response = connection.getresponse()
         if 300 <= response.status < 400:
             raise ValueError("This page redirects. Open the destination link directly instead.")
@@ -172,6 +204,11 @@ def _extract_page(url: str) -> dict[str, str]:
             except ValueError as exc:
                 if str(exc).startswith("The webpage"):
                     raise
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("The webpage fetch deadline expired.")
+        if connection.sock is not None:
+            connection.sock.settimeout(remaining)
         raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ValueError("The webpage is larger than the allowed reading limit.")
@@ -190,7 +227,10 @@ def _extract_page(url: str) -> dict[str, str]:
             raise ValueError("No readable text was found on this webpage.")
         return {"url": url, "title": title[:300], "text": text}
     finally:
-        connection.close()
+        if timer is not None:
+            timer.cancel()
+        if connection is not None:
+            connection.close()
 
 
 async def fetch_webpage(url: str) -> dict[str, str] | None:
