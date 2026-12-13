@@ -2,6 +2,21 @@ import math
 import re
 from collections import Counter
 
+def build_contextual_query(current_query: str, history: list[dict[str, str]] | None) -> str:
+    """Augment short follow-up retrieval queries with a few recent user turns."""
+    current = " ".join((current_query or "").split())[:800]
+    if not current:
+        return ""
+    prior = []
+    for item in (history or [])[-8:]:
+        if str(item.get("role", "")).lower() != "user":
+            continue
+        content = " ".join(str(item.get("content", "")).split())
+        if content and content != current:
+            prior.append(content[:400])
+    return " ".join(prior[-3:] + [current])[-1800:]
+
+
 _TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
 _STOP_WORDS = {
     "the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "is", "are",
