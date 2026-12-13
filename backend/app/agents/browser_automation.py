@@ -4,7 +4,7 @@ The current Browser agent remains read-only until a separately isolated remote
 browser provider is configured. This module validates the narrow action contract
 that such a provider must enforce; it does not launch a browser in the API process.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -14,15 +14,6 @@ MAX_ACTIONS_PER_RUN = 20
 MAX_URL_LENGTH = 2048
 MAX_SELECTOR_LENGTH = 500
 MAX_INPUT_LENGTH = 4000
-ALLOWED_ACTIONS = frozenset({
-    "navigate",
-    "snapshot",
-    "click",
-    "fill",
-    "select_option",
-    "press",
-    "scroll",
-})
 
 
 class BrowserPolicyError(ValueError):
@@ -95,7 +86,7 @@ def action_requires_approval(kind: BrowserActionKind | str) -> bool:
     """All state-changing interactions require a separate user approval."""
     try:
         action = BrowserActionKind(kind)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise BrowserPolicyError("This browser action is not supported.") from exc
     return action not in {
         BrowserActionKind.NAVIGATE,
@@ -113,8 +104,11 @@ def validate_action(
     """Validate an action before dispatching it to an isolated browser provider."""
     if not isinstance(action, BrowserAction):
         raise BrowserPolicyError("A structured browser action is required.")
-    if action.kind not in BrowserActionKind:
-        raise BrowserPolicyError("This browser action is not supported.")
+    try:
+        action = replace(action, kind=BrowserActionKind(action.kind))
+    except (TypeError, ValueError) as exc:
+        raise BrowserPolicyError("This browser action is not supported.") from exc
+
     if action.kind is BrowserActionKind.NAVIGATE:
         if not action.url:
             raise BrowserPolicyError("A URL is required for browser navigation.")
