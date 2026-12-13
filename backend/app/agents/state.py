@@ -12,3 +12,4 @@ class AstraState(TypedDict, total=False):
     agents_used: list[str]
     workflow_trace: list[dict[str, str]]
     workflow_status: str
+    quality_checks: dict
