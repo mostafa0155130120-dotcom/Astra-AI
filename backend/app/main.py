@@ -1305,7 +1305,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                 else:
                     task_creation = {"status": "no_tasks_extracted", "created_count": 0, "tasks": []}
                     answer += "\n\nI couldn't safely extract structured tasks to save, so nothing was added to your task list."
-        if effective_agent == "email":
+        if "email" in agents_used:
             email_approval = await prepare_email_approval_from_agent(
                 payload.message, answer, user.id, db
             )
