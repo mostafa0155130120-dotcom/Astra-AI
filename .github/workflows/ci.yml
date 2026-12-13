@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: [main, feat/free-live-research, feat/browser-safe-page-fetch, feat/agent-collaboration]
+    branches: [main, feat/free-live-research, feat/browser-safe-page-fetch, feat/agent-collaboration, feat/advanced-agent-orchestration]
   pull_request:
-    branches: [main, feat/free-live-research, feat/complete-eight-agents, feat/research-source-quality, feat/task-memory-context]
+    branches: [main, feat/free-live-research, feat/complete-eight-agents, feat/research-source-quality, feat/task-memory-context, feat/agent-collaboration]
 jobs:
   backend:
     runs-on: ubuntu-latest
