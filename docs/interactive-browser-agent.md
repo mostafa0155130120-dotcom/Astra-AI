@@ -18,7 +18,13 @@ The `browser_automation` module defines a provider-neutral action contract:
 
 The central tool registry independently marks read-only navigation/inspection as low-risk and all interactive controls as approval-required external actions. An explicit user request to do something is not itself a substitute for the approval step presented immediately before a state-changing action.
 
-## Required provider architecture
+## Mock provider slice
+
+`browser_provider.py` now defines the asynchronous provider contract and an in-memory mock implementation for tests. The mock provides per-user session ownership, an approved-domain allowlist, bounded action budgets, approval enforcement, session closure, and redacted receipts. It deliberately performs no network access and must never be mistaken for a live browser.
+
+The mock is not wired into chat or exposed through an API endpoint. It is a test seam for validating session and approval behavior before choosing a real remote provider.
+
+## Required production provider architecture
 
 The provider must run outside the FastAPI process in an isolated remote browser service. Each Astra user gets a separate browser context/session. The service must enforce network egress restrictions and the same domain allowlist at the network boundary; application-level URL validation alone is not sufficient to prevent DNS rebinding or redirects to private networks.
 
@@ -32,11 +38,11 @@ The provider adapter must expose structured operations only. It must not expose 
 4. The provider executes only the approved action. A changed action requires a new approval.
 5. Astra inspects the resulting page state and records a redacted receipt. It reports success only when the provider confirms completion and the expected postcondition is observed. Ambiguous outcomes are never retried automatically.
 
-## Not implemented in this slice
+## Not implemented yet
 
-- No browser provider, browser session, frontend approval UI, or interactive endpoint is enabled yet.
+- No live browser provider, persistent browser session, frontend approval UI, or interactive endpoint is enabled.
 - No browser cookies or authenticated state are imported from the user's local Chrome profile.
-- No changes are made to Production. The next slice is selecting/provisioning a remote browser provider, defining its egress and session controls, then adding the authenticated session and approval APIs against a mock provider first.
+- No changes are made to Production. Next: add authenticated, persisted session and approval APIs with a mock provider, then compare remote provider options and network egress controls before enabling real automation.
 
 ## References
 
