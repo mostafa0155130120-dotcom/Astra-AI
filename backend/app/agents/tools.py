@@ -142,10 +142,48 @@ def _search_query(message: str) -> str:
     return value.strip(" \t\n:：-،,.") or message.strip()
 
 
+def _parse_google_news_rss(payload: bytes, limit: int = 8) -> list[dict]:
+    """Parse Google News RSS items into the same shape used by DDGS."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(payload)
+    items = []
+    for node in root.findall(".//item")[:limit]:
+        title = (node.findtext("title") or "").strip()
+        link = (node.findtext("link") or "").strip()
+        description = node.findtext("description") or ""
+        source_node = node.find("source")
+        publisher = (source_node.text or "").strip() if source_node is not None else ""
+        published = (node.findtext("pubDate") or "").strip()
+        if title and link.startswith(("https://", "http://")):
+            items.append({
+                "title": title[:240],
+                "href": link,
+                "body": BeautifulSoup(description, "html.parser").get_text(" ", strip=True)[:700],
+                "published": published[:100],
+                "publisher": publisher[:180],
+                "search_provider": "Google News RSS (fallback)",
+            })
+    return items
+
+
+async def _search_google_news_rss(query: str) -> list[dict]:
+    """Keyless news-search fallback; RSS headlines are candidates, not verification."""
+    endpoint = "https://news.google.com/rss/search"
+    params = {"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"}
+    headers = {"User-Agent": "AstraAI/1.0 (news search fallback)"}
+    async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False, headers=headers) as client:
+        response = await client.get(endpoint, params=params)
+        response.raise_for_status()
+        if len(response.content) > 2_000_000:
+            raise ValueError("Google News RSS response exceeded the size limit.")
+        return _parse_google_news_rss(response.content)
+
+
 async def _search_web(query: str, news: bool = False) -> list[dict]:
     def run_search():
         from ddgs import DDGS
-        searcher = DDGS(timeout=12)
+        searcher = DDGS(timeout=18)
         if news:
             raw_results = searcher.news(query=query, region="wt-wt", timelimit="w", max_results=8)
             return [{
@@ -154,9 +192,33 @@ async def _search_web(query: str, news: bool = False) -> list[dict]:
                 "body": item.get("body", ""),
                 "published": item.get("date", ""),
                 "publisher": item.get("source", ""),
+                "search_provider": "DDGS",
             } for item in raw_results]
-        return list(searcher.text(query, max_results=6))
-    return await asyncio.to_thread(run_search)
+        return [{**item, "search_provider": "DDGS"} for item in searcher.text(query, max_results=6)]
+
+    try:
+        results = await asyncio.to_thread(run_search)
+        if results or not news:
+            return results
+        logger.warning("DDGS news search returned no results; trying Google News RSS fallback")
+    except Exception as exc:
+        if not news:
+            raise
+        logger.warning("DDGS news search failed (%s: %s); trying Google News RSS fallback", type(exc).__name__, str(exc)[:240])
+        ddgs_error = f"{type(exc).__name__}: {str(exc)[:240]}"
+    else:
+        ddgs_error = "DDGS returned an empty result set"
+
+    try:
+        fallback_results = await _search_google_news_rss(query)
+        if fallback_results:
+            return fallback_results
+        raise RuntimeError("Google News RSS returned an empty result set")
+    except Exception as fallback_exc:
+        raise RuntimeError(
+            f"{ddgs_error}; Google News RSS fallback failed: "
+            f"{type(fallback_exc).__name__}: {str(fallback_exc)[:240]}"
+        ) from fallback_exc
 
 
 async def _read_web_page(url: str) -> tuple[str, str]:
@@ -258,6 +320,7 @@ async def execute_web_agent(agent: str, message: str) -> str | None:
                 f"Domain: {host}\n"
                 f"URL: {item['url']}\n"
                 f"Publisher: {item.get('publisher') or 'Not provided by search provider'}\n"
+                f"Search provider: {item.get('search_provider') or 'Unknown'}\n"
                 f"Publication date: {item.get('published') or 'Not provided by search provider'}\n"
                 f"Read status: {item['read_status']}\n"
                 f"Search snippet: {item['snippet']}\n"
