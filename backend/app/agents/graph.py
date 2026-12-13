@@ -37,6 +37,27 @@ def build_collaboration_plan(message: str) -> list[str]:
         return ["browser", "task"]
     if research_intent and task_intent:
         return ["research", "task"]
+
+    data_intent = any(
+        term in text for term in ("csv", "xlsx", "spreadsheet", "dataset", "data analysis",
+                                  "analyze the data", "حلل البيانات", "تحليل البيانات", "ملف البيانات")
+    )
+    document_intent = any(
+        term in text for term in ("uploaded document", "uploaded file", "pdf", "docx",
+                                  "knowledge base", "my document", "المستند", "الملف المرفوع",
+                                  "المرفق", "ملف pdf")
+    )
+    code_intent = any(
+        term in text for term in ("review this code", "review the code", "debug this",
+                                  "fix this code", "راجع الكود", "حلل الكود", "اصلح الكود",
+                                  "أصلح الكود", "مراجعة الكود")
+    )
+    if data_intent and task_intent:
+        return ["data_analyst", "task"]
+    if document_intent and task_intent:
+        return ["rag", "task"]
+    if code_intent and task_intent:
+        return ["coding", "task"]
     return []
 
 _AGENT_KEYWORDS = {
