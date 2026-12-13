@@ -466,9 +466,104 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
     return {"id": doc.id, "filename": filename, "file_type": doc.file_type, "chunk_count": len(chunks), "message": "Document indexed successfully"}
 
 @app.get("/documents")
-async def list_documents(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
-    rows = await db.scalars(select(UserDocument).where(UserDocument.user_id == user.id).order_by(UserDocument.created_at.desc()))
-    return [{"id":d.id,"filename":d.filename,"file_type":d.file_type,"chunk_count":d.chunk_count,"created_at":d.created_at} for d in rows]
+async def list_documents(
+    q: str = "",
+    file_type: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """List only the caller's documents, with optional filename and type filters."""
+    statement = select(UserDocument).where(UserDocument.user_id == user.id)
+    search_term = q.strip()
+    if search_term:
+        statement = statement.where(UserDocument.filename.ilike(f"%{search_term}%"))
+    if file_type:
+        normalized_type = file_type.lower().lstrip(".")
+        if normalized_type not in {"pdf", "docx", "txt", "csv", "xlsx"}:
+            raise HTTPException(status_code=422, detail="Unsupported document type filter")
+        statement = statement.where(UserDocument.file_type == normalized_type)
+    rows = await db.scalars(
+        statement.order_by(UserDocument.created_at.desc(), UserDocument.id.desc()).limit(200)
+    )
+    return [
+        {
+            "id": doc.id,
+            "filename": doc.filename,
+            "file_type": doc.file_type,
+            "chunk_count": doc.chunk_count,
+            "created_at": doc.created_at,
+        }
+        for doc in rows
+    ]
+
+
+@app.get("/documents/{document_id}")
+async def get_document(
+    document_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Return safe metadata for one owned document, never its private chunk text."""
+    document = await db.scalar(
+        select(UserDocument).where(
+            UserDocument.id == document_id,
+            UserDocument.user_id == user.id,
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    chunks = await db.scalars(
+        select(DocumentChunk).where(
+            DocumentChunk.document_id == document.id,
+            DocumentChunk.user_id == user.id,
+        )
+    )
+    chunk_rows = list(chunks)
+    pages = sorted({
+        row.page_number for row in chunk_rows
+        if isinstance(row.page_number, int)
+    })
+    return {
+        "id": document.id,
+        "filename": document.filename,
+        "file_type": document.file_type,
+        "chunk_count": len(chunk_rows),
+        "page_numbers": pages,
+        "created_at": document.created_at,
+    }
+
+
+@app.patch("/documents/{document_id}")
+async def rename_document(
+    document_id: int,
+    filename: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Rename an owned document without allowing path changes or type changes."""
+    document = await db.scalar(
+        select(UserDocument).where(
+            UserDocument.id == document_id,
+            UserDocument.user_id == user.id,
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    cleaned = filename.strip()
+    if (
+        not cleaned
+        or len(cleaned) > 255
+        or Path(cleaned).name != cleaned
+        or Path(cleaned).suffix.lower() != f".{document.file_type.lower()}"
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Filename must be 1–255 characters, contain no path, and keep the original file extension",
+        )
+    document.filename = cleaned
+    await db.commit()
+    return {"id": document.id, "filename": document.filename}
+
 
 @app.delete("/documents/{document_id}")
 async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
