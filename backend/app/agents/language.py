@@ -19,13 +19,13 @@ def _classify_explicit(text: str) -> str | None:
     arabic = sum("\u0600" <= c <= "\u06FF" for c in letters)
     latin = sum("a" <= c.lower() <= "z" for c in letters)
     if arabic / len(letters) >= 0.20:
-        return "Arabic (use Arabic script; preserve Egyptian colloquial tone when present)"
+        return "Arabic"
     tokens = [t.lower() for t in _TOKEN_RE.findall(text)]
     if len(tokens) == 1 and tokens[0] in {"ok", "okay", "yes", "no", "yep", "nope"}:
         return None
     markers = sum(t in _FRANCO_MARKERS for t in tokens)
     if latin and (bool(_FRANCO_DIGIT_RE.search(text)) or markers >= 2 or (markers >= 1 and len(tokens) <= 5)):
-        return "Franco-Arabic (Egyptian Arabic written in Latin characters and Arabizi digits)"
+        return "Franco-Arabic"
     return "English" if latin else None
 
 
