@@ -68,7 +68,7 @@ async def test_retrieve_document_context_returns_grouped_source_metadata(monkeyp
 @pytest.mark.asyncio
 async def test_retrieve_document_context_has_no_sources_when_no_chunks_match(monkeypatch):
     chunks = [
-        (SimpleNamespace(id=21, document_id=7, page_number=1, content="irrelevant"), "guide.pdf", "pdf"),
+        (SimpleNamespace(id=21, page_number=1, content="irrelevant"), 7, "guide.pdf", "pdf"),
     ]
     monkeypatch.setattr(main_module, "rank_document_chunks", lambda items, query, **kwargs: [])
     context, sources = await main_module.retrieve_document_context(
@@ -86,7 +86,7 @@ async def test_document_source_history_is_owner_scoped_and_redacted():
             filename="guide.pdf",
             file_type="pdf",
             page_numbers=[2, 3],
-            chunk_count=2,
+            chunks_used=2,
             created_at="2026-12-13T12:00:00Z",
         )
     ]
@@ -99,7 +99,7 @@ async def test_document_source_history_is_owner_scoped_and_redacted():
         "filename": "guide.pdf",
         "file_type": "pdf",
         "page_numbers": [2, 3],
-        "chunk_count": 2,
+        "chunks_used": 2,
         "created_at": "2026-12-13T12:00:00Z",
     }]
     assert "content" not in result["documents"][0]
