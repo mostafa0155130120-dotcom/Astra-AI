@@ -196,7 +196,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
         f"Sequential specialist handoffs:\n{handoff_records}"
     )
     response = await generate_text(synthesis_prompt)
-    return {"response": response, "agent": "coordinator"}
+    return {"response": response, "agent": "coordinator", "agents_used": plan}
 
 
 async def agent_node(state: AstraState) -> AstraState:
