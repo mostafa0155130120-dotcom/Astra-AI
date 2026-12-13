@@ -273,7 +273,7 @@ async def test_coordinator_returns_structured_task_items_for_explicit_task_workf
         if state["agent"] == "research":
             return {"response": "Finding: current approach."}
         return {
-            "response": "1. Inspect the existing implementation.\\n2. Add focused regression tests.",
+            "response": "1. Inspect the existing implementation.\n2. Add focused regression tests.",
         }
 
     async def fake_generate_text(prompt):
