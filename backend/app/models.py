@@ -62,6 +62,7 @@ class AgentRun(Base):
     __tablename__ = "agent_runs"
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True)
     agent: Mapped[str] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(30), default="queued")
     input_text: Mapped[str] = mapped_column(Text)
