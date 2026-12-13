@@ -288,7 +288,7 @@ export default function Home() {
     setDocumentNotice("");
     try {
       const res = await fetch("/api/documents/search?q=" + encodeURIComponent(query) + "&limit=50", { headers: { Authorization: "Bearer " + token } });
-      const data = await readApiResponse<{ results: DocumentSearchResult[] }>(res);
+      const data = await readApiResponse<{ results: DocumentSearchResult[]; detail?: string }>(res);
       if (!res.ok) throw new Error(data.detail || "تعذر البحث داخل المستندات.");
       setDocumentSearchResults(data.results || []);
       setDocumentPreview(null);
@@ -306,7 +306,7 @@ export default function Home() {
       const params = new URLSearchParams({ limit: "50" });
       if (query.trim()) params.set("q", query.trim());
       const res = await fetch("/api/documents/" + id + "/chunks?" + params.toString(), { headers: { Authorization: "Bearer " + token } });
-      const data = await readApiResponse<DocumentPreview>(res);
+      const data = await readApiResponse<DocumentPreview & { detail?: string }>(res);
       if (!res.ok) throw new Error(data.detail || "تعذر فتح معاينة المستند.");
       setDocumentPreview(data);
     } catch (err) {
@@ -323,7 +323,7 @@ export default function Home() {
     if (!filename || filename.length > 255) { setDocumentNotice("اسم الملف مطلوب وبحد أقصى 255 حرفًا."); return; }
     try {
       const res = await fetch("/api/documents/" + id + "?filename=" + encodeURIComponent(filename), { method: "PATCH", headers: { Authorization: "Bearer " + token } });
-      const data = await readApiResponse<{ id: number; filename: string }>(res);
+      const data = await readApiResponse<{ id: number; filename: string; detail?: string }>(res);
       if (!res.ok) throw new Error(data.detail || "تعذر إعادة تسمية الملف.");
       setDocuments(items => items.map(item => item.id === id ? { ...item, filename: data.filename } : item));
       setDocumentPreview(current => current?.document_id === id ? { ...current, filename: data.filename } : current);
