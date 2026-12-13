@@ -59,16 +59,22 @@ export default function Home() {
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, tasksRes, memoriesRes, gmailRes] = await Promise.all([
+    const [docsRes, tasksRes, memoriesRes, gmailRes, approvalsRes] = await Promise.all([
       fetch("/api/documents", { headers }),
       fetch("/api/tasks", { headers }),
       fetch("/api/memories", { headers }),
       fetch("/api/integrations/gmail/status", { headers }),
+      fetch("/api/integrations/gmail/approvals", { headers }),
     ]);
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
     if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
     if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));
+    if (approvalsRes.ok) {
+      const pending = await readApiResponse<GmailApproval[]>(approvalsRes);
+      setGmailApproval(pending[0] || null);
+      if (pending.length) setGmailNotice("A pending email approval was restored. Review it before sending; it expires after 30 minutes.");
+    }
   }
 
   useEffect(() => {
