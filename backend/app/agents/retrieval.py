@@ -99,6 +99,81 @@ def _cosine_dense(left, right) -> float | None:
     return max(0.0, min(1.0, sum(x * y for x, y in zip(a, b)) / (norm_a * norm_b)))
 
 
+
+def expand_parent_context(
+    chunks: list[dict],
+    selected: list[dict],
+    window: int = 2,
+    max_context_chars: int = 2600,
+) -> list[dict]:
+    """Attach nearby same-section chunks to each retrieved child without changing its evidence."""
+    if not chunks or not selected or window <= 0:
+        return [dict(item) for item in selected]
+
+    positions = {
+        (item.get("document_id"), item.get("chunk_id")): index
+        for index, item in enumerate(chunks)
+        if item.get("chunk_id") is not None
+    }
+    expanded = []
+    for hit in selected:
+        position = positions.get((hit.get("document_id"), hit.get("chunk_id")))
+        if position is None:
+            expanded.append(dict(hit))
+            continue
+
+        section = (hit.get("structure") or {}).get("section")
+        kind = (hit.get("structure") or {}).get("kind")
+        page = hit.get("page_number")
+        parent_parts = []
+        parent_ids = []
+        parent_pages = []
+        used_chars = 0
+
+        for distance in range(1, window + 1):
+            for candidate_index in (position - distance, position + distance):
+                if candidate_index < 0 or candidate_index >= len(chunks):
+                    continue
+                candidate = chunks[candidate_index]
+                candidate_structure = candidate.get("structure") or {}
+                if candidate.get("document_id") != hit.get("document_id"):
+                    continue
+                if candidate_structure.get("section") != section:
+                    continue
+                if candidate_structure.get("kind") != kind:
+                    continue
+                if section is None and candidate.get("page_number") != page:
+                    continue
+                content = " ".join(str(candidate.get("content", "")).split())
+                if not content or candidate.get("chunk_id") in parent_ids:
+                    continue
+                remaining = max_context_chars - used_chars
+                if remaining <= 0:
+                    break
+                content = content[:remaining]
+                parent_parts.append({
+                    "chunk_id": candidate.get("chunk_id"),
+                    "page_number": candidate.get("page_number"),
+                    "content": content,
+                })
+                parent_ids.append(candidate.get("chunk_id"))
+                if isinstance(candidate.get("page_number"), int):
+                    parent_pages.append(candidate["page_number"])
+                used_chars += len(content)
+            if used_chars >= max_context_chars:
+                break
+
+        # Keep neighboring passages in document order, not distance-search order.
+        parent_parts.sort(key=lambda item: positions.get((hit.get("document_id"), item["chunk_id"]), position))
+        expanded.append({
+            **hit,
+            "parent_context": parent_parts,
+            "parent_chunk_ids": parent_ids,
+            "parent_page_numbers": sorted(set(parent_pages)),
+        })
+    return expanded
+
+
 def rank_document_chunks(
     chunks: list[dict],
     query: str,
