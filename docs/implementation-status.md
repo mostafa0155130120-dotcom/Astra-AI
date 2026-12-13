@@ -54,3 +54,13 @@ Astra is an eight-specialist assistant built on a shared LangGraph supervisor an
 - Preserve technical identifiers, code, and source quotations where necessary while explaining them in the user's language.
 - Native Task and Memory responses include Franco-specific wording for common confirmations and status messages.
 - Regression tests cover Arabic, English, Franco markers and Arabizi digits, ambiguous follow-ups, and explicit language switching.
+
+### Unified automatic specialist team
+
+- Removed the manual specialist picker from the frontend. Users interact with Astra Assistant only; specialist routing is automatic.
+- The chat API ignores the legacy `selected_agent` field and always routes from the user's request, preventing manual selection from bypassing collaboration.
+- Expanded collaboration planning beyond the original fixed pairs: when a message explicitly connects multiple specialist intents, Astra builds a bounded workflow of up to three specialists, preserving specialist order and handing completed work to the next specialist.
+- Memory retrieval remains available as private context to every non-Memory specialist. Memory writes/deletes remain on their explicit-intent native path and are not triggered merely by a workflow mention.
+- Task plans remain the final workflow stage when requested, and task persistence still requires explicit task-creation intent.
+- Email approval preparation now works when Email participates as a downstream specialist, while actual delivery remains behind the existing explicit approval gate.
+- Added routing regressions for Research → Coding → Email, Arabic Data Analyst → Task, and single-specialist requests that must not start a multi-agent workflow.
