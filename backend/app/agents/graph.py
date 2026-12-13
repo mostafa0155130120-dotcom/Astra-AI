@@ -298,8 +298,19 @@ async def coordinator_node(state: AstraState) -> AstraState:
             "Review the completed outputs below:\n\n" + handoff_records
         )
         workflow_status = "partial"
-    quality_checks = validate_research_citations(response, research_sources)
-    if quality_checks["invalid_citations"] or quality_checks.get("snippet_only_citations") or quality_checks["unverified_urls"]:
+    quality_checks = (
+        validate_research_citations(response, research_sources)
+        if "research" in agents_used
+        else {
+            "status": "not_applicable",
+            "sources_checked": 0,
+            "citations_found": 0,
+            "invalid_citations": [],
+            "snippet_only_citations": [],
+            "unverified_urls": [],
+        }
+    )
+    if quality_checks["status"] == "warning":
         warnings = []
         if quality_checks["invalid_citations"]:
             warnings.append("unmatched citation markers: " + ", ".join(quality_checks["invalid_citations"]))
