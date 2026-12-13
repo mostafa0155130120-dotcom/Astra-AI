@@ -2,7 +2,7 @@ import re
 
 _FRANCO_MARKERS = {
  "ana","enta","enti","ehna","e7na","howa","heya","homma","ezay","ezzay","eih","eh",
- "aywa","la2","la2a","mesh","msh","3ayez","3aiza","3aiz","3amel","keda","kda",
+ "aywa","la2","la2a","tamam","tmam","mesh","msh","3ayez","3aiza","3aiz","3amel","keda","kda",
  "3shan","3ashan","3andi","3andak","momken","mumkin","ya3ni","y3ni","bardo",
  "tab","tayeb","yalla","kwayes","helw","7elw","da","di","dol","elly","elli",
  "fe","fi","ma3","3ala","3arif","3aref","3arfa","3ayza","5alas","khalas",
@@ -21,6 +21,8 @@ def _classify_explicit(text: str) -> str | None:
     if arabic / len(letters) >= 0.20:
         return "Arabic (use Arabic script; preserve Egyptian colloquial tone when present)"
     tokens = [t.lower() for t in _TOKEN_RE.findall(text)]
+    if len(tokens) == 1 and tokens[0] in {"ok", "okay", "yes", "no", "yep", "nope"}:
+        return None
     markers = sum(t in _FRANCO_MARKERS for t in tokens)
     if latin and (bool(_FRANCO_DIGIT_RE.search(text)) or markers >= 2 or (markers >= 1 and len(tokens) <= 5)):
         return "Franco-Arabic (Egyptian Arabic written in Latin characters and Arabizi digits)"
