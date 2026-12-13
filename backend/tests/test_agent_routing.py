@@ -54,3 +54,28 @@ def test_conversation_history_has_a_strict_character_budget():
     history = [{"role": "user", "content": "x" * 20_000}]
     formatted = format_conversation_history(history)
     assert len(formatted) < 12_200
+
+
+def test_research_coding_and_email_are_orchestrated_together():
+    from app.agents.graph import build_collaboration_plan
+
+    message = (
+        "Research current FastAPI authentication options and review my Python code, "
+        "then draft an email summary"
+    )
+    assert build_collaboration_plan(message) == ["research", "coding", "email"]
+    assert route({"message": message}) == "coordinator"
+
+
+def test_multiple_specialists_are_not_forced_for_a_single_intent():
+    from app.agents.graph import build_collaboration_plan
+
+    assert build_collaboration_plan("Please debug this Python traceback") == []
+
+
+def test_arabic_multi_agent_workflow_routes_to_coordinator():
+    from app.agents.graph import build_collaboration_plan
+
+    message = "حلل ملف البيانات وبعدين اعمل مهام بالنتائج"
+    assert build_collaboration_plan(message) == ["data_analyst", "task"]
+    assert route({"message": message}) == "coordinator"
