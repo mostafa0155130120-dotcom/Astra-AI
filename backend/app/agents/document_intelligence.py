@@ -12,7 +12,7 @@ def _looks_like_heading(line: str) -> bool:
         value.isupper()
         or bool(re.match(r"^(?:chapter|section|part|appendix)\s+[\w.-]+", value, re.I))
         or (len(words) <= 10 and sum(word[:1].isupper() for word in words) >= max(1, len(words) - 1))
-        or bool(re.match(r"^\d+(?:\\.\d+){0,4}\s+\\S", value))
+        or bool(re.match(r"^\d+(?:\.\d+){0,4}\s+\S", value))
     )
 
 
@@ -69,7 +69,7 @@ def chunk_text_blocks(blocks: list[dict], max_chars: int = 1100, overlap: int = 
 
 def chunk_table_rows(rows: list[list], table_name: str = "Table") -> list[dict]:
     """Represent each data row as labelled values so column meaning survives retrieval."""
-    normalized = [[("" if value is None else str(value).strip()) for value in row] for row in rows]
+    normalized = [["" if value is None else str(value).strip() for value in row] for row in rows]
     normalized = [row for row in normalized if any(value for value in row)]
     if not normalized:
         return []
