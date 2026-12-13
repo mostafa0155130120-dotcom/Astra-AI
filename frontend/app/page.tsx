@@ -3,6 +3,8 @@ import { FormEvent, useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
+type TaskItem = { id: number; description: string; status: string; priority: number };
+type MemoryItem = { id: number; category: string; content: string };
 const agents = [
   { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
   { id: "research", label: "⌕ Research", description: "Research and answers" },
@@ -41,6 +43,22 @@ export default function Home() {
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
+  const [tasks,setTasks] = useState<TaskItem[]>([]);
+  const [taskDraft,setTaskDraft] = useState("");
+  const [memories,setMemories] = useState<MemoryItem[]>([]);
+  const [memoryDraft,setMemoryDraft] = useState("");
+
+  async function refreshWorkspace(accessToken: string) {
+    const headers = { Authorization: "Bearer " + accessToken };
+    const [docsRes, tasksRes, memoriesRes] = await Promise.all([
+      fetch("/api/documents", { headers }),
+      fetch("/api/tasks", { headers }),
+      fetch("/api/memories", { headers }),
+    ]);
+    if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
+    if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
+    if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
+  }
 
   useEffect(() => {
     let active = true;
@@ -52,8 +70,7 @@ export default function Home() {
           if (check.ok) {
             if (!active) return;
             setToken(savedToken);
-            const docsRes = await fetch("/api/documents", { headers: { Authorization: "Bearer " + savedToken } });
-            if (docsRes.ok && active) setDocuments(await readApiResponse(docsRes));
+            if (active) await refreshWorkspace(savedToken);
             return;
           }
           sessionStorage.removeItem("astra_guest_token");
@@ -64,6 +81,7 @@ export default function Home() {
         if (!active) return;
         sessionStorage.setItem("astra_guest_token", data.access_token);
         setToken(data.access_token);
+        await refreshWorkspace(data.access_token);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Could not start Astra");
       }
@@ -79,9 +97,9 @@ export default function Home() {
       const res = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
       const data = await readApiResponse(res);
       if(!res.ok) throw new Error(data.detail || (authMode === "register" ? "Could not create account" : "Invalid email or password"));
+      sessionStorage.setItem("astra_guest_token", data.access_token);
       setToken(data.access_token);
-      const docsRes = await fetch("/api/documents",{headers:{Authorization:"Bearer "+data.access_token}});
-      if(docsRes.ok) setDocuments(await readApiResponse(docsRes));
+      await refreshWorkspace(data.access_token);
     } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
     finally { setBusy(false); }
   }
@@ -113,6 +131,56 @@ export default function Home() {
     if (res.ok) setDocuments(items=>items.filter(item=>item.id!==id));
   }
 
+  async function addTask(e: FormEvent) {
+    e.preventDefault();
+    if (!taskDraft.trim() || !token) return;
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ description: taskDraft.trim(), priority: 3 }),
+    });
+    const data = await readApiResponse(res);
+    if (res.ok) {
+      setTasks(items => [data, ...items]);
+      setTaskDraft("");
+    } else {
+      setError(data.detail || "Could not create task");
+    }
+  }
+
+  async function completeTask(id: number) {
+    const res = await fetch("/api/tasks/" + id + "/complete", {
+      method: "PATCH",
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (res.ok) setTasks(items => items.map(item => item.id === id ? { ...item, status: "completed" } : item));
+  }
+
+  async function addMemory(e: FormEvent) {
+    e.preventDefault();
+    if (!memoryDraft.trim() || !token) return;
+    const res = await fetch("/api/memories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ category: "general", content: memoryDraft.trim() }),
+    });
+    const data = await readApiResponse(res);
+    if (res.ok) {
+      setMemories(items => [data, ...items]);
+      setMemoryDraft("");
+    } else {
+      setError(data.detail || "Could not save memory");
+    }
+  }
+
+  async function removeMemory(id: number) {
+    const res = await fetch("/api/memories/" + id, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (res.ok) setMemories(items => items.filter(item => item.id !== id));
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault(); if(!input.trim() || busy) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
@@ -131,7 +199,13 @@ export default function Home() {
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
       <aside className="sidebar"><div className="side-label">CHOOSE YOUR AGENT</div>{agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}<div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div></aside>
-      <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Guest session":"Connecting..." }</small></div>
+      <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
+        <form onSubmit={authenticate} style={{display:"flex",gap:8,flexWrap:"wrap",padding:"10px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
+          <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" aria-label="Email" required style={{minWidth:150,flex:"1 1 150px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
+          <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (10+ characters to register)" aria-label="Password" required minLength={authMode==="register"?10:1} style={{minWidth:180,flex:"2 1 180px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
+          <button type="submit" disabled={busy} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white",fontWeight:600}}>{authMode==="register"?"Create account":"Sign in"}</button>
+          <button type="button" onClick={()=>setAuthMode(mode=>mode==="register"?"login":"register")} style={{padding:"9px 12px",borderRadius:8,border:"1px solid #343148",background:"transparent",color:"#c9c5df"}}>{authMode==="register"?"I have an account":"Create account"}</button>
+        </form>
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section className="documents-panel">
           <div className="documents-heading"><strong>My Documents</strong><span>{documents.length} files</span></div>
@@ -143,6 +217,28 @@ export default function Home() {
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
           {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}><span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small><button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
           <p className="document-hint">Files are private to this guest session. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
+        </section>
+        <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12,padding:"12px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
+          <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><strong>Tasks</strong><small>{tasks.filter(t=>t.status!=="completed").length} pending</small></div>
+            <form onSubmit={addTask} style={{display:"flex",gap:6}}>
+              <input value={taskDraft} onChange={e=>setTaskDraft(e.target.value)} placeholder="Add a task..." aria-label="New task" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #343148",background:"#171625",color:"white"}} />
+              <button disabled={!taskDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Add</button>
+            </form>
+            <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
+              {tasks.slice(0,5).map(task=><li key={task.id} style={{display:"flex",alignItems:"center",gap:7,fontSize:13}}><button type="button" onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id} style={{border:0,background:"transparent",color:task.status==="completed"?"#70c99b":"#b7b1d5",cursor:"pointer"}}>{task.status==="completed"?"✓":"○"}</button><span dir="auto" style={{textDecoration:task.status==="completed"?"line-through":"none",opacity:task.status==="completed"?.55:1}}>{task.description}</span></li>)}
+            </ul>
+          </div>
+          <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><strong>Memory</strong><small>{memories.length} saved</small></div>
+            <form onSubmit={addMemory} style={{display:"flex",gap:6}}>
+              <input value={memoryDraft} onChange={e=>setMemoryDraft(e.target.value)} placeholder="Save something..." aria-label="New memory" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #343148",background:"#171625",color:"white"}} />
+              <button disabled={!memoryDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Save</button>
+            </form>
+            <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
+              {memories.slice(0,4).map(memory=><li key={memory.id} style={{display:"flex",alignItems:"start",gap:7,fontSize:13}}><span dir="auto" style={{flex:1}}>{memory.content}</span><button type="button" onClick={()=>removeMemory(memory.id)} aria-label={"Delete memory "+memory.id} style={{border:0,background:"transparent",color:"#b7b1d5",cursor:"pointer"}}>×</button></li>)}
+            </ul>
+          </div>
         </section>
         <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
