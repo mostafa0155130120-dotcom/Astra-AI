@@ -192,6 +192,7 @@ def test_research_citation_verifier_accepts_only_retrieved_source_ids_and_urls()
         "sources_checked": 2,
         "citations_found": 2,
         "invalid_citations": [],
+        "snippet_only_citations": ["[S2]"],
         "unverified_urls": [],
     }
 
@@ -206,3 +207,19 @@ def test_research_citation_verifier_flags_unknown_citations_and_urls():
     assert result["status"] == "warning"
     assert result["invalid_citations"] == ["[S3]"]
     assert result["unverified_urls"] == ["https://invented.example/fake"]
+
+
+
+def test_research_citation_verifier_flags_snippet_only_sources_and_empty_results():
+    from app.agents.graph import validate_research_citations
+
+    snippet = validate_research_citations(
+        "A claim based on [S1]",
+        [{"url": "https://snippet.example/result", "status": "snippet_only", "content": ""}],
+    )
+    assert snippet["status"] == "warning"
+    assert snippet["snippet_only_citations"] == ["[S1]"]
+
+    empty = validate_research_citations("A current claim without evidence", [])
+    assert empty["status"] == "no_sources"
+    assert empty["sources_checked"] == 0
