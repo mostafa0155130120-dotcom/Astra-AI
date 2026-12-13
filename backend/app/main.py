@@ -305,7 +305,6 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     await db.commit()
     try:
         agent_message = payload.message
-        agents_used = [effective_agent] if False else []
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
         agents_used = [effective_agent]
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
