@@ -57,7 +57,7 @@ def analyze_csv_rows(filename: str, rows: list[list[str]]) -> str:
         f"Duplicate rows: {duplicate_count}",
         "Column analysis:",
     ]
-    numeric_columns: list[tuple[str, list[float]]] = []
+    numeric_columns: list[tuple[str, int, list[float]]] = []
 
     for index, header in enumerate(headers[:30]):
         raw_values = [
@@ -76,7 +76,7 @@ def analyze_csv_rows(filename: str, rows: list[list[str]]) -> str:
             mean_value = statistics.mean(numeric_values)
             median_value = statistics.median(numeric_values)
             std_value = statistics.pstdev(numeric_values) if len(numeric_values) > 1 else 0.0
-            numeric_columns.append((header, numeric_values))
+            numeric_columns.append((header, index, numeric_values))
             report.append(
                 f"- {header} (numeric, n={len(numeric_values)}, missing={missing}): "
                 f"mean={mean_value:.4g}, median={median_value:.4g}, "
@@ -95,7 +95,7 @@ def analyze_csv_rows(filename: str, rows: list[list[str]]) -> str:
     if len(numeric_columns) >= 2:
         correlations = []
         # Pair only aligned complete observations; never silently pair values from different rows.
-        for (left_name, _), (right_name, _) in combinations(numeric_columns[:8], 2):
+        for (left_name, left_index, _), (right_name, right_index, _) in combinations(numeric_columns[:8], 2):
             pairs = [
                 (_number(str(row[left_index]).strip()), _number(str(row[right_index]).strip()))
                 for row in records
