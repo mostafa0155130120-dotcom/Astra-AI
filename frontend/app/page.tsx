@@ -6,7 +6,6 @@ type UserDocument = { id: number; filename: string; file_type: string; chunk_cou
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
-type GmailStatus = { connected: boolean; email: string | null };
 const agents = [
   { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
   { id: "research", label: "⌕ Research", description: "Research and answers" },
@@ -55,12 +54,6 @@ export default function Home() {
   const [gmailBody,setGmailBody] = useState("");
   const [gmailBusy,setGmailBusy] = useState(false);
   const [gmailNotice,setGmailNotice] = useState("");
-  const [gmailStatus,setGmailStatus] = useState<GmailStatus>({connected:false,email:null});
-  const [gmailTo,setGmailTo] = useState("");
-  const [gmailSubject,setGmailSubject] = useState("");
-  const [gmailBody,setGmailBody] = useState("");
-  const [gmailBusy,setGmailBusy] = useState(false);
-  const [gmailNotice,setGmailNotice] = useState("");
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
@@ -73,7 +66,6 @@ export default function Home() {
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
     if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
-    if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));
     if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));
   }
 
@@ -106,50 +98,6 @@ export default function Home() {
     startGuestSession();
     return () => { active = false; };
   }, []);
-
-  async function connectGmail() {
-    if (!token) return;
-    setGmailBusy(true); setGmailNotice("");
-    try {
-      const res = await fetch("/api/integrations/gmail/connect", { method:"POST", headers:{Authorization:"Bearer "+token} });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Gmail integration is not configured on the server yet");
-      window.location.href = data.authorization_url;
-    } catch (err) {
-      setGmailNotice(err instanceof Error ? err.message : "Could not start Gmail connection");
-    } finally { setGmailBusy(false); }
-  }
-
-  async function disconnectGmail() {
-    if (!token || !window.confirm("Disconnect this Gmail account from Astra?")) return;
-    setGmailBusy(true);
-    try {
-      const res = await fetch("/api/integrations/gmail", {method:"DELETE",headers:{Authorization:"Bearer "+token}});
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Could not disconnect Gmail");
-      setGmailStatus({connected:false,email:null}); setGmailNotice("Gmail disconnected.");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not disconnect Gmail"); }
-    finally { setGmailBusy(false); }
-  }
-
-  async function sendGmail(e: FormEvent) {
-    e.preventDefault();
-    if (!token || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()) return;
-    if (!window.confirm("Send this email now from " + (gmailStatus.email || "your connected Gmail account") + " to " + gmailTo + "?")) return;
-    setGmailBusy(true); setGmailNotice("");
-    try {
-      const res = await fetch("/api/integrations/gmail/send", {
-        method:"POST",
-        headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
-        body:JSON.stringify({to:gmailTo.split(",").map(value=>value.trim()).filter(Boolean),subject:gmailSubject,body:gmailBody})
-      });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Email could not be sent");
-      setGmailNotice("Email sent successfully.");
-      setGmailTo(""); setGmailSubject(""); setGmailBody("");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Email could not be sent"); }
-    finally { setGmailBusy(false); }
-  }
 
   async function connectGmail() {
     if (!token) return;
@@ -312,21 +260,6 @@ export default function Home() {
           <button type="button" onClick={()=>setAuthMode(mode=>mode==="register"?"login":"register")} style={{padding:"9px 12px",borderRadius:8,border:"1px solid #343148",background:"transparent",color:"#c9c5df"}}>{authMode==="register"?"I have an account":"Create account"}</button>
         </form>
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
-        <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div></div>
-            {gmailStatus.connected
-              ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
-              : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":"Connect Gmail"}</button>}
-          </div>
-          {gmailStatus.connected && <form onSubmit={sendGmail} style={{display:"grid",gap:8,marginTop:12}}>
-            <input value={gmailTo} onChange={e=>setGmailTo(e.target.value)} placeholder="Recipient email(s), comma-separated" aria-label="Email recipients" type="text" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <input value={gmailSubject} onChange={e=>setGmailSubject(e.target.value)} placeholder="Subject" aria-label="Email subject" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <textarea value={gmailBody} onChange={e=>setGmailBody(e.target.value)} placeholder="Email body" aria-label="Email body" required rows={4} style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",resize:"vertical"}} />
-            <button type="submit" disabled={gmailBusy || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()} style={{justifySelf:"start",padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Sending...":"Review & Send Email"}</button>
-          </form>}
-          {gmailNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{gmailNotice}</p>}
-        </section>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
             <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div></div>
