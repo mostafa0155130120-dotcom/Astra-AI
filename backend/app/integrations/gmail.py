@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import GmailConnection
+from app.models import GmailConnection, User
 
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
@@ -39,7 +40,7 @@ def _oauth_config() -> tuple[str, str, str]:
 def build_authorization_url(user_id: int) -> str:
     client_id, _, redirect_uri = _oauth_config()
     state = jwt.encode(
-        {"sub": str(user_id), "purpose": "gmail-connect", "exp": __import__("datetime").datetime.now(__import__("datetime").timezone.utc) + __import__("datetime").timedelta(minutes=10)},
+        {"sub": str(user_id), "purpose": "gmail-connect", "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
         settings.secret_key,
         algorithm="HS256",
     )
@@ -94,6 +95,9 @@ async def complete_oauth(code: str, state: str, db: AsyncSession) -> dict:
         if not email:
             raise HTTPException(status_code=502, detail="Google account email was not returned")
 
+    user = await db.scalar(select(User).where(User.id == user_id))
+    if user is None:
+        raise HTTPException(status_code=400, detail="The Astra user for this OAuth session no longer exists")
     existing = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user_id))
     encrypted = _fernet().encrypt(refresh_token.encode()).decode()
     if existing:
