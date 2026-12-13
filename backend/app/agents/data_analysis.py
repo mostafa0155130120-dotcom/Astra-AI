@@ -185,13 +185,23 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
             f"Deterministic calculation for {filename} was not run: the question does not name a column exactly. "
             f"Available columns: {', '.join(headers[:30])}."
         )
-    target_index, _ = matched_columns[0]
-    numeric_records = []
-    for row_index, row in enumerate(records, start=2):
-        if target_index < len(row):
-            value = _number(str(row[target_index]))
-            if value is not None:
-                numeric_records.append((row_index, value, row))
+    matched_columns.sort(key=lambda item: normalized_query.find(item[1]))
+    numeric_candidates = []
+    for index, header in matched_columns:
+        valid = [
+            (row_index, _number(str(row[index])), row)
+            for row_index, row in enumerate(records, start=2)
+            if index < len(row) and _number(str(row[index])) is not None
+        ]
+        if valid:
+            numeric_candidates.append((index, header, valid))
+    if operation != "count" and not numeric_candidates:
+        return f"Deterministic calculation for {filename}: none of the named columns contains valid numeric values."
+    if numeric_candidates:
+        target_index, _, numeric_records = numeric_candidates[0]
+    else:
+        target_index, _ = matched_columns[0]
+        numeric_records = []
     if operation == "count":
         return f"Deterministic calculation for {filename}: non-empty values in '{headers[target_index]}' = {sum(bool(str(row[target_index]).strip()) for row in records if target_index < len(row))}."
     if not numeric_records:
@@ -217,8 +227,11 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
     group_terms = (" by ", " per ", " حسب ", " لكل ", "group by", "grouped by")
     if any(term in f" {normalized_query} " for term in group_terms):
         group_columns = [
-            (index, header) for index, header in matched_columns[1:]
-            if index != target_index
+            (index, header) for index, header in matched_columns
+            if index != target_index and all(
+                index >= len(row) or _number(str(row[index])) is None
+                for row in records
+            )
         ]
         if group_columns:
             group_index, _ = group_columns[0]
