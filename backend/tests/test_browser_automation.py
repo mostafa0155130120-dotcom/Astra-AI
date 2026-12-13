@@ -59,12 +59,12 @@ def test_read_only_actions_do_not_require_approval(kind):
         kind=kind,
         url="https://example.com" if kind is BrowserActionKind.NAVIGATE else None,
     )
-    assert validate_action(action, ALLOWED) is action
+    assert validate_action(action, ALLOWED) == action
 
 
 def test_approved_fill_action_is_validated():
     action = BrowserAction(kind=BrowserActionKind.FILL, selector="input[name='q']", value="weather")
-    assert validate_action(action, ALLOWED, approved=True) is action
+    assert validate_action(action, ALLOWED, approved=True) == action
 
 
 def test_navigation_rejects_selector_and_value():
