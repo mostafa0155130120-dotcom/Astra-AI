@@ -481,7 +481,7 @@ async def test_conversation_list_is_owner_scoped_and_limited_to_recent_50():
             return ConversationRows()
 
     db = ConversationListDb()
-    result = await conversations(db, SimpleNamespace(id=8))
+    result = await conversations("", db, SimpleNamespace(id=8))
 
     assert [item["id"] for item in result] == [31, 30]
     assert result[0]["title"] == "Newest"
@@ -504,7 +504,7 @@ async def test_conversation_list_returns_empty_list_when_user_has_no_chats():
         async def scalars(self, statement):
             return EmptyConversationRows()
 
-    assert await conversations(EmptyConversationListDb(), SimpleNamespace(id=999)) == []
+    assert await conversations("", EmptyConversationListDb(), SimpleNamespace(id=999)) == []
 
 
 @pytest.mark.asyncio
