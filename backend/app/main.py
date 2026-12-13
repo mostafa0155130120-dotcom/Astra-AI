@@ -971,7 +971,9 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: s
 
 
 async def prepare_email_approval_from_agent(message: str, draft: str, user_id: int, db: AsyncSession):
-    """Turn an explicit send request into a pending, user-approved Gmail action; never send here."""
+    """Turn an explicit send request into a pending action only when sending is enabled."""
+    if not settings.gmail_send_enabled:
+        return {"status": "sending_disabled"}
     policy = get_tool_policy("gmail.send")
     if policy is None or not policy.enabled or not policy.requires_approval:
         return {"status": "approval_policy_unavailable"}
@@ -1376,7 +1378,9 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                 elif email_approval["status"] == "gmail_not_connected":
                     answer += "\n\nConnect your Gmail account first. I have not created an approval or sent anything."
                 elif email_approval["status"] == "draft_unavailable":
-                    answer += "\n\nI could not safely structure the draft for approval. Nothing was sent; please review and prepare it in the Gmail panel."
+                    answer += "\n\nI could not safely structure the draft for approval. Nothing was sent."
+                elif email_approval["status"] == "sending_disabled":
+                    answer += "\n\nGmail is currently connected in read-only mode. I can search and read messages, but sending is not enabled."
         _persist_tool_execution_logs(db, user.id, run_id, tool_trace)
         run.status = workflow_status if workflow_status in {"partial", "failed"} else "completed"
         run.output_text = answer
