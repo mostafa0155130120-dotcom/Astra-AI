@@ -69,7 +69,7 @@ async def execute_native_agent(
         if complete:
             if not can_execute_automatically("task.update"):
                 raise PermissionError("Task updates are not permitted by the tool policy.")
-            task_id = int(complete.group(1))
+            task_id = int(complete.group(1) or complete.group(2))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
             if task is None:
                 record("task.complete", "update", "not_found", True)
