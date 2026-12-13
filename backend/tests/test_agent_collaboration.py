@@ -239,3 +239,29 @@ def test_research_citation_verifier_flags_snippet_only_sources_and_empty_results
 )
 def test_router_uses_intent_scores_without_incidental_substring_matches(message, expected):
     assert route(message) == expected
+
+
+def test_workflow_task_persistence_requires_explicit_user_intent():
+    from app.agents.tools import should_persist_task_plan
+
+    assert should_persist_task_plan("Research this topic and turn findings into tasks")
+    assert should_persist_task_plan("حوّل النتائج لمهام")
+    assert not should_persist_task_plan("Research this topic and create an action plan")
+    assert not should_persist_task_plan("Summarize the findings")
+
+
+def test_task_extraction_keeps_only_bounded_unique_action_items():
+    from app.agents.tools import extract_task_items
+
+    items = extract_task_items(
+        "Implementation plan:\n"
+        "1. **Inspect the current API contract**\n"
+        "2. Add regression tests for invalid citations.\n"
+        "- Inspect the current API contract\n"
+        "3.\n"
+        "4. This is a very long item " + ("x" * 250)
+    )
+    assert items == [
+        "Inspect the current API contract",
+        "Add regression tests for invalid citations.",
+    ]
