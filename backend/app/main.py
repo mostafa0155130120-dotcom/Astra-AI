@@ -154,6 +154,42 @@ async def list_gmail_approvals(db: AsyncSession = Depends(get_db), user: User = 
     return pending
 
 
+@app.get("/integrations/gmail/approvals/{approval_id}")
+async def get_gmail_approval_status(
+    approval_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Return the caller's approval outcome and redacted execution trace."""
+    approval = await db.scalar(
+        select(Approval).where(
+            Approval.id == approval_id,
+            Approval.user_id == user.id,
+        )
+    )
+    if approval is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    if not (approval.action or "").startswith("gmail.send"):
+        raise HTTPException(status_code=404, detail="Approval not found")
+
+    payload = approval.payload or {}
+    delivery = payload.get("delivery") or {}
+    return {
+        "approval_id": approval.id,
+        "status": approval.action.removeprefix("gmail.send.") if approval.action != "gmail.send" else "pending",
+        "approved": approval.approved,
+        "created_at": approval.created_at,
+        "to": payload.get("to", []),
+        "subject": payload.get("subject", ""),
+        "delivery": {
+            key: delivery.get(key)
+            for key in ("message_id", "thread_id", "account", "provider_sent_flag")
+            if key in delivery
+        },
+        "execution_trace": payload.get("execution_trace", []),
+    }
+
+
 @app.post("/integrations/gmail/approvals/{approval_id}/approve")
 async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     """Consume one explicit approval before sending; a consumed approval can never be replayed."""
