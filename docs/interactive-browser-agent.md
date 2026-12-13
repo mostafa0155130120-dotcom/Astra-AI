@@ -22,7 +22,7 @@ The central tool registry independently marks read-only navigation/inspection as
 
 `browser_provider.py` now defines the asynchronous provider contract and an in-memory mock implementation for tests. The mock provides per-user session ownership, an approved-domain allowlist, bounded action budgets, approval enforcement, session closure, and redacted receipts. It deliberately performs no network access and must never be mistaken for a live browser.
 
-The mock is not wired into chat or exposed through an API endpoint. It is a test seam for validating session and approval behavior before choosing a real remote provider.
+The mock is not wired into chat or exposed through an API endpoint. It is a test seam for validating session and approval behavior before choosing a real remote provider.\n\n`browser_approval.py` adds a short-lived, single-use grant primitive. Each grant is HMAC-bound to the exact action payload, user, and session; replay, cross-user/session use, changed actions, and expired grants are rejected. The current store is in-memory for tests only. Production must persist grants and consume them atomically in the database before provider dispatch.
 
 ## Required production provider architecture
 
