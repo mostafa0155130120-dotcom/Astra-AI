@@ -20,6 +20,7 @@ def build_collaboration_plan(message: str) -> list[str]:
         term in text
         for term in (
             "plan", "action plan", "roadmap", "next steps", "turn this into tasks",
+            "turn the findings into tasks", "turn findings into tasks", "convert findings into tasks",
             "make a plan", "خطة", "خطوات تنفيذية", "حول النتائج لمهام",
             "حوّل النتائج لمهام", "اعمل خطة",
         )
