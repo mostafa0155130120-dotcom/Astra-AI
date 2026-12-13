@@ -73,7 +73,11 @@ export default function Home() {
   const [gmailNotice,setGmailNotice] = useState("");
   const [gmailQuery,setGmailQuery] = useState("in:inbox newer_than:14d");
   const [gmailMessages,setGmailMessages] = useState<GmailMessage[]>([]);
-  const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);\n  const [browserSessions,setBrowserSessions] = useState<BrowserSession[]>([]);\n  const [browserDomains,setBrowserDomains] = useState("");\n  const [browserBusy,setBrowserBusy] = useState(false);\n  const [browserNotice,setBrowserNotice] = useState("");
+  const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);
+  const [browserSessions,setBrowserSessions] = useState<BrowserSession[]>([]);
+  const [browserDomains,setBrowserDomains] = useState("");
+  const [browserBusy,setBrowserBusy] = useState(false);
+  const [browserNotice,setBrowserNotice] = useState("");
 
   async function refreshConversations(accessToken: string, query = conversationSearch) {
     try {
@@ -100,7 +104,8 @@ export default function Home() {
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
     if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
-    if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));\n    if (browserRes.ok) setBrowserSessions(await readApiResponse<BrowserSession[]>(browserRes));
+    if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));
+    if (browserRes.ok) setBrowserSessions(await readApiResponse<BrowserSession[]>(browserRes));
   }
 
   useEffect(() => {
@@ -237,7 +242,8 @@ export default function Home() {
       setBrowserNotice(err instanceof Error ? err.message : "Could not close browser settings");
     } finally { setBrowserBusy(false); }
   }
-\n  async function authenticate(e: FormEvent) {
+
+  async function authenticate(e: FormEvent) {
     e.preventDefault(); setError(""); setBusy(true);
     try {
       const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
