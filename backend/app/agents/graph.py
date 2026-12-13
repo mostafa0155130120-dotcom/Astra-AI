@@ -319,6 +319,8 @@ async def coordinator_node(state: AstraState) -> AstraState:
         if quality_checks["unverified_urls"]:
             warnings.append("URLs not present in retrieved research sources: " + ", ".join(quality_checks["unverified_urls"]))
         response += "\n\nSource verification warning: " + "; ".join(warnings) + ". These references were not verified against the retrieved source set."
+    elif quality_checks["status"] == "no_sources" and "research" in agents_used:
+        response += "\n\nSource verification note: no usable sources were retrieved, so current claims could not be source-checked."
     return {
         "response": response,
         "agent": "coordinator",
@@ -413,10 +415,10 @@ async def agent_node(state: AstraState) -> AstraState:
     if agent == "research":
         quality_checks = validate_research_citations(response, research_sources)
         if quality_checks["invalid_citations"] or quality_checks.get("snippet_only_citations") or quality_checks["unverified_urls"]:
-            response += "\\n\\nSource verification warning: some citations are unsupported, snippet-only, or could not be matched to the retrieved source records."
+            response += "\n\nSource verification warning: some citations are unsupported, snippet-only, or could not be matched to the retrieved source records."
             result["response"] = response
         elif quality_checks["status"] == "no_sources":
-            response += "\\n\\nSource verification note: no usable sources were retrieved, so current claims could not be source-checked."
+            response += "\n\nSource verification note: no usable sources were retrieved, so current claims could not be source-checked."
             result["response"] = response
         result["research_sources"] = research_sources
         result["quality_checks"] = quality_checks
