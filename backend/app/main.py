@@ -482,9 +482,9 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), 
     await db.commit()
     return {"deleted": True}
 
-async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
+async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, run_id: int | None = None):
     result = await db.execute(
-        select(DocumentChunk, UserDocument.filename, UserDocument.file_type)
+        select(DocumentChunk, UserDocument.id, UserDocument.filename, UserDocument.file_type)
         .join(UserDocument, DocumentChunk.document_id == UserDocument.id)
         .where(DocumentChunk.user_id == user_id, UserDocument.user_id == user_id)
         .order_by(DocumentChunk.document_id, DocumentChunk.id)
@@ -494,12 +494,14 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
         {
             "chunk_id": chunk.id,
             "document_id": chunk.document_id,
+            "document_id": document_id,
+            "chunk_id": chunk.id,
             "filename": filename,
             "file_type": file_type,
             "page_number": chunk.page_number,
             "content": chunk.content,
         }
-        for chunk, filename, file_type in result.all()
+        for chunk, document_id, filename, file_type in result.all()
     ]
     if not chunks:
         return "", []
@@ -514,6 +516,31 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
         limit=12 if summary_request else 6,
         include_all=summary_request,
     )
+    if run_id is not None and selected:
+        grouped_uses = {}
+        for item in selected:
+            document_id = item.get("document_id")
+            if not isinstance(document_id, int):
+                continue
+            entry = grouped_uses.setdefault(document_id, {
+                "filename": str(item.get("filename", ""))[:255],
+                "file_type": str(item.get("file_type", ""))[:20],
+                "chunk_ids": set(),
+                "pages": set(),
+            })
+            entry["chunk_ids"].add(item.get("chunk_id"))
+            if isinstance(item.get("page_number"), int):
+                entry["pages"].add(item["page_number"])
+        for document_id, entry in grouped_uses.items():
+            db.add(RAGDocumentUse(
+                user_id=user_id,
+                agent_run_id=run_id,
+                document_id=document_id,
+                filename=entry["filename"],
+                file_type=entry["file_type"],
+                chunks_used=len(entry["chunk_ids"]),
+                page_numbers=sorted(entry["pages"]),
+            ))
     excerpts = []
     source_map = {}
     for item in selected:
@@ -693,6 +720,39 @@ def _persist_tool_execution_logs(db: AsyncSession, user_id: int, run_id: int, tr
         db.add(row)
         persisted.append(row)
     return persisted
+
+
+@app.get("/agent-runs/{run_id}/documents")
+async def get_agent_run_documents(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    run = await db.scalar(
+        select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user.id)
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    rows = await db.scalars(
+        select(RAGDocumentUse)
+        .where(RAGDocumentUse.agent_run_id == run_id, RAGDocumentUse.user_id == user.id)
+        .order_by(RAGDocumentUse.created_at.asc(), RAGDocumentUse.id.asc())
+        .limit(100)
+    )
+    return {
+        "run_id": run_id,
+        "documents": [
+            {
+                "document_id": row.document_id,
+                "filename": row.filename,
+                "file_type": row.file_type,
+                "chunks_used": row.chunks_used,
+                "page_numbers": row.page_numbers or [],
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ],
+    }
 
 
 @app.get("/agent-runs/{run_id}/tool-executions")
