@@ -198,6 +198,7 @@ async def execute_native_agent(
 def should_persist_task_plan(message: str) -> bool:
     """Persist generated tasks only for affirmative, explicit user requests."""
     text = " ".join((message or "").lower().split())
+    text = re.sub(r"[\\u064B-\\u065F\\u0670]", "", text)
     if not text:
         return False
 
