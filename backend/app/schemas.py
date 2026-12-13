@@ -25,3 +25,9 @@ class TaskCreate(BaseModel):
 class MemoryCreate(BaseModel):
     category: str = Field(default="general", min_length=1, max_length=80)
     content: str = Field(min_length=1, max_length=4000)
+
+
+class GmailSendRequest(BaseModel):
+    to: list[EmailStr] = Field(min_length=1, max_length=20)
+    subject: str = Field(min_length=1, max_length=998)
+    body: str = Field(min_length=1, max_length=50000)
