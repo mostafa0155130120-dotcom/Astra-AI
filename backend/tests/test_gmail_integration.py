@@ -180,3 +180,61 @@ async def test_legacy_gmail_send_endpoint_cannot_bypass_approval():
 
     assert error.value.status_code == 409
     assert "approval" in error.value.detail.lower()
+
+
+@pytest.mark.asyncio
+async def test_email_agent_creates_pending_approval_only_for_explicit_send_request(monkeypatch):
+    from app import main as main_module
+
+    db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
+
+    async def fake_generate_text(prompt):
+        assert "Draft content" in prompt
+        return '{"subject":"Project update","body":"Hello, here is the update."}'
+
+    monkeypatch.setattr(main_module, "generate_text", fake_generate_text)
+    result = await main_module.prepare_email_approval_from_agent(
+        "Send an email to recipient@example.com about the project update",
+        "Draft content",
+        8,
+        db,
+    )
+
+    assert result == {
+        "approval_id": 91,
+        "status": "pending",
+        "to": ["recipient@example.com"],
+        "subject": "Project update",
+        "body": "Hello, here is the update.",
+    }
+    assert db.added.action == "gmail.send"
+    assert db.added.approved is None
+
+
+@pytest.mark.asyncio
+async def test_email_agent_does_not_create_approval_without_explicit_send_intent():
+    from app import main as main_module
+
+    db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
+    result = await main_module.prepare_email_approval_from_agent(
+        "Write an email to recipient@example.com about the project",
+        "Draft content",
+        8,
+        db,
+    )
+
+    assert result is None
+    assert db.added is None
+
+
+@pytest.mark.asyncio
+async def test_email_agent_requires_explicit_recipient_before_creating_approval():
+    from app import main as main_module
+
+    db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
+    result = await main_module.prepare_email_approval_from_agent(
+        "Send an email about the project update", "Draft content", 8, db
+    )
+
+    assert result == {"status": "needs_recipient"}
+    assert db.added is None
