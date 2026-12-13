@@ -177,7 +177,8 @@ async def test_browserbase_runs_bounded_actions_in_isolated_remote_session(provi
     assert browser.closed is True
 
     create_url, create_kwargs = FakeHttpClient.calls[0]
-    assert create_url.endswith("/v1/sessions")
+    # Pin the complete API origin: a path-only assertion would miss host regressions.
+    assert create_url == "https://www.browserbase.com/v1/sessions"
     assert create_kwargs["headers"]["X-BB-API-Key"] == "server-side-test-key"
     assert create_kwargs["json"]["browserSettings"]["allowedDomains"] == ["example.com"]
     assert create_kwargs["json"]["browserSettings"]["recordSession"] is False
