@@ -418,10 +418,10 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
 
 
 async def prepare_email_approval_from_agent(message: str, draft: str, user_id: int, db: AsyncSession):
+    """Turn an explicit send request into a pending, user-approved Gmail action; never send here."""
     policy = get_tool_policy("gmail.send")
     if policy is None or not policy.enabled or not policy.requires_approval:
         return {"status": "approval_policy_unavailable"}
-    """Turn an explicit send request into a pending, user-approved Gmail action; never send here."""
     lowered = " ".join((message or "").lower().split())
     send_phrases = (
         "send email", "send an email", "send this email", "send the email",
