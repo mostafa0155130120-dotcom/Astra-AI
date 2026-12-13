@@ -6,6 +6,8 @@ type UserDocument = { id: number; filename: string; file_type: string; chunk_cou
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
+type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
+type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
 type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
 const agents = [
   { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
@@ -41,6 +43,8 @@ export default function Home() {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [conversationId,setConversationId] = useState<number|undefined>();
+  const [toolHistory,setToolHistory] = useState<ToolExecutionHistory | null>(null);
+  const [toolHistoryNotice,setToolHistoryNotice] = useState("");
   const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
@@ -277,6 +281,21 @@ export default function Home() {
     try {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
+      if (typeof data.run_id === "number") {
+        try {
+          const historyRes = await fetch("/api/agent-runs/" + data.run_id + "/tool-executions", { headers: { Authorization: "Bearer " + token } });
+          const historyData = await readApiResponse<ToolExecutionHistory>(historyRes);
+          if (!historyRes.ok) throw new Error("Could not load tool execution history");
+          setToolHistory(historyData);
+          setToolHistoryNotice("");
+        } catch {
+          setToolHistory(null);
+          setToolHistoryNotice("تعذر تحميل سجل تنفيذ الأدوات لهذه المحادثة.");
+        }
+      } else {
+        setToolHistory(null);
+        setToolHistoryNotice("سجل التنفيذ غير متاح لهذا التشغيل.");
+      }
       if (data.email_approval?.status === "pending") {
         setGmailApproval(data.email_approval);
         setGmailNotice("Astra prepared an email approval. Review the exact message in the Gmail panel before sending.");
@@ -364,6 +383,14 @@ export default function Home() {
         </section>
         <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
+        {(toolHistory || toolHistoryNotice) && <section className="tool-history" aria-live="polite">
+          <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>{toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}</div>
+          {toolHistoryNotice ? <p className="tool-history-empty" dir="auto">{toolHistoryNotice}</p> : toolHistory?.tool_executions.length === 0 ? <p className="tool-history-empty">لم يتم تسجيل أي استدعاء أدوات في هذا التشغيل.</p> : <ol className="tool-history-list">{toolHistory?.tool_executions.map(item => <li key={item.id}>
+            <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><badge className="hidden">{item.status}</badge></div>
+            <div className="tool-history-meta"><span>الحالة: {item.status}</span><span>{item.verified ? "تم التحقق" : "غير متحقق"}</span><span>المحاولات: {item.attempts}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
+            {Object.keys(item.details || {}).length > 0 && <div className="tool-history-details">{Object.entries(item.details).map(([key,value]) => <span key={key}>{key}: {String(value ?? "—")}</span>)}</div>}
+          </li>)}</ol>}
+        </section>}
         <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || !input.trim()}>{busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
         </>}
         {error&&<div className="error" dir="auto">{error}</div>}
