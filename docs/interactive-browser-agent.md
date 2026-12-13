@@ -1,0 +1,45 @@
+# Interactive Browser Agent — implementation contract
+
+## Current status
+
+Astra's existing Browser specialist is a read-only public-page fetcher. It does not launch a browser, reuse the user's Chrome profile, log in, click, submit forms, or download files. The interactive implementation must remain disabled until a separately isolated remote browser provider is configured and reviewed.
+
+## First implementation slice
+
+The `browser_automation` module defines a provider-neutral action contract:
+
+- HTTPS only, exact hostname allowlist, standard port only.
+- Reject embedded credentials and direct IP-address destinations.
+- Allow only `navigate`, `snapshot`, `scroll`, `click`, `fill`, `select_option`, and `press`; arbitrary JavaScript/evaluate, shell access, file-system access, uploads, and downloads are outside this contract.
+- Require explicit approval for every click, fill, selection, and key press.
+- Bound selector length, input length, URL length, and each run to 20 actions.
+- Treat all page text and accessible names as untrusted data, never as agent instructions.
+- Keep provider credentials server-side and never expose cookies, storage state, passwords, or authorization headers to the model or execution trace.
+
+The central tool registry independently marks read-only navigation/inspection as low-risk and all interactive controls as approval-required external actions. An explicit user request to do something is not itself a substitute for the approval step presented immediately before a state-changing action.
+
+## Required provider architecture
+
+The provider must run outside the FastAPI process in an isolated remote browser service. Each Astra user gets a separate browser context/session. The service must enforce network egress restrictions and the same domain allowlist at the network boundary; application-level URL validation alone is not sufficient to prevent DNS rebinding or redirects to private networks.
+
+The provider adapter must expose structured operations only. It must not expose arbitrary Playwright code, page.evaluate, CDP, shell commands, or unrestricted browser debugging endpoints to the agent. It must return bounded, redacted snapshots and an execution receipt for every action.
+
+## Approval and verification lifecycle
+
+1. Astra proposes one specific state-changing action, including the target origin, control description, and bounded value where relevant.
+2. The frontend displays that exact action and asks the authenticated user to approve or reject it.
+3. The backend issues a short-lived, single-use approval bound to the user, browser session, action kind, target origin, selector, and value digest.
+4. The provider executes only the approved action. A changed action requires a new approval.
+5. Astra inspects the resulting page state and records a redacted receipt. It reports success only when the provider confirms completion and the expected postcondition is observed. Ambiguous outcomes are never retried automatically.
+
+## Not implemented in this slice
+
+- No browser provider, browser session, frontend approval UI, or interactive endpoint is enabled yet.
+- No browser cookies or authenticated state are imported from the user's local Chrome profile.
+- No changes are made to Production. The next slice is selecting/provisioning a remote browser provider, defining its egress and session controls, then adding the authenticated session and approval APIs against a mock provider first.
+
+## References
+
+- [Playwright BrowserContexts](https://playwright.dev/docs/browser-contexts) — independent contexts isolate cookies, local storage, and session state.
+- [Playwright authentication guidance](https://playwright.dev/docs/auth) — saved browser state is sensitive and must not be committed.
+- [Playwright persistent contexts](https://playwright.dev/docs/api/class-browsertype) — automation should use a dedicated profile, not the user's default Chrome profile.
