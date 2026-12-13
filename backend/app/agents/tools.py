@@ -180,6 +180,17 @@ async def _search_google_news_rss(query: str) -> list[dict]:
         return _parse_google_news_rss(response.content)
 
 
+def _fallback_search_queries(query: str) -> list[str]:
+    """Prefer concise named items from a long research instruction when present."""
+    match = re.search(r"\\(([^()]{4,300})\\)", query)
+    if match:
+        terms = [part.strip(" \\t\\n.,;:") for part in re.split(r",|\\band\\b", match.group(1), flags=re.IGNORECASE)]
+        terms = [term for term in terms if 3 <= len(term) <= 100]
+        if terms:
+            return terms[:4]
+    return [query[:180].strip()]
+
+
 async def _search_web(query: str, news: bool = False) -> list[dict]:
     def run_search():
         from ddgs import DDGS
@@ -198,26 +209,37 @@ async def _search_web(query: str, news: bool = False) -> list[dict]:
 
     try:
         results = await asyncio.to_thread(run_search)
-        if results or not news:
+        if results:
             return results
-        logger.warning("DDGS news search returned no results; trying Google News RSS fallback")
-    except Exception as exc:
-        if not news:
-            raise
-        logger.warning("DDGS news search failed (%s: %s); trying Google News RSS fallback", type(exc).__name__, str(exc)[:240])
-        ddgs_error = f"{type(exc).__name__}: {str(exc)[:240]}"
-    else:
         ddgs_error = "DDGS returned an empty result set"
+        logger.warning("DDGS search returned no results; trying Google News RSS fallback")
+    except Exception as exc:
+        ddgs_error = f"{type(exc).__name__}: {str(exc)[:240]}"
+        logger.warning("DDGS search failed (%s); trying Google News RSS fallback", ddgs_error)
 
     try:
-        fallback_results = await _search_google_news_rss(query)
+        fallback_queries = _fallback_search_queries(query)
+        batches = await asyncio.gather(*(_search_google_news_rss(item) for item in fallback_queries), return_exceptions=True)
+        fallback_results = []
+        seen = set()
+        fallback_errors = []
+        for batch in batches:
+            if isinstance(batch, Exception):
+                fallback_errors.append(f"{type(batch).__name__}: {str(batch)[:160]}")
+                continue
+            for item in batch:
+                link = item.get("href", "")
+                if link and link not in seen:
+                    seen.add(link)
+                    fallback_results.append(item)
         if fallback_results:
-            return fallback_results
-        raise RuntimeError("Google News RSS returned an empty result set")
+            return fallback_results[:8]
+        detail = "; ".join(fallback_errors) if fallback_errors else "Google News RSS returned an empty result set"
+        raise RuntimeError(detail)
     except Exception as fallback_exc:
         raise RuntimeError(
-            f"{ddgs_error}; Google News RSS fallback failed: "
-            f"{type(fallback_exc).__name__}: {str(fallback_exc)[:240]}"
+            f"DDGS search failed or returned no results ({ddgs_error}); "
+            f"Google News RSS fallback failed: {type(fallback_exc).__name__}: {str(fallback_exc)[:240]}"
         ) from fallback_exc
 
 
