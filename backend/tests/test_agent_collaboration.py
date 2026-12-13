@@ -152,6 +152,7 @@ async def test_coordinator_times_out_a_specialist_and_does_not_claim_completion(
         ("Analyze my sales.csv and create an action plan", ["data_analyst", "task"]),
         ("Summarize my uploaded PDF and create an action plan", ["rag", "task"]),
         ("Review this code and create an implementation plan", ["coding", "task"]),
+        ("Research RAG evaluation and create tasks", ["research", "task"]),
     ],
 )
 def test_specialist_workflows_are_selected_for_data_documents_and_code(message, expected):
