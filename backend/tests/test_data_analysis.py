@@ -138,3 +138,58 @@ def test_arabic_top_n_and_numeric_filter_are_supported():
     assert "Top 2 rows ranked by الإيراد" in report
     assert "مبيعات | 250" in report
     assert "مبيعات | 100" in report
+
+
+def test_bottom_n_ranks_lowest_values_and_keeps_missing_values_last():
+    rows = [
+        ["Student", "Score"],
+        ["Ali", "30"],
+        ["Mona", "10"],
+        ["Sara", ""],
+        ["Omar", "20"],
+    ]
+    report = answer_table_question("scores.csv", rows, "lowest 2 by Score")
+    assert "Bottom 2 rows ranked by Score (ascending)" in report
+    assert "Mona | 10" in report
+    assert "Omar | 20" in report
+    assert "Ali | 30" not in report
+    assert "Sara" not in report
+
+
+def test_arabic_bottom_n_ranking_is_supported():
+    rows = [["القسم", "الإيراد"], ["مبيعات", "100"], ["دعم", "50"], ["تسويق", "25"]]
+    report = answer_table_question("finance.csv", rows, "أقل 2 حسب الإيراد")
+    assert "Bottom 2 rows ranked by الإيراد (ascending)" in report
+    assert "تسويق | 25" in report
+    assert "دعم | 50" in report
+
+
+def test_grouped_aggregate_can_compare_multiple_categorical_dimensions():
+    rows = [
+        ["City", "Region", "Score"],
+        ["Cairo", "North", "10"],
+        ["Cairo", "South", "20"],
+        ["Giza", "North", "30"],
+        ["Cairo", "North", "30"],
+    ]
+    report = answer_table_question("scores.csv", rows, "average Score by City and Region")
+    assert "Grouped by: City + Region" in report
+    assert "Cairo / North: 20 (n=2)" in report
+    assert "Cairo / South: 20 (n=1)" in report
+    assert "Giza / North: 30 (n=1)" in report
+
+
+def test_multi_dimension_grouping_respects_filters_before_aggregation():
+    rows = [
+        ["City", "Region", "Score"],
+        ["Cairo", "North", "10"],
+        ["Cairo", "South", "20"],
+        ["Giza", "North", "30"],
+    ]
+    report = answer_table_question(
+        "scores.csv", rows, "sum Score by City and Region where City = Cairo"
+    )
+    assert "Valid numeric values: 2 of 2 rows" in report
+    assert "Cairo / North: 10 (n=1)" in report
+    assert "Cairo / South: 20 (n=1)" in report
+    assert "Giza / North" not in report
