@@ -6,6 +6,17 @@ from ddgs import DDGS
 
 MAX_RESULTS = 5
 SEARCH_TIMEOUT_SECONDS = 10
+_SEARCH_INTENT_TERMS = (
+    "latest", "current", "today", "yesterday", "news", "search", "research",
+    "weather", "price", "prices", "release", "recent", "this week", "this month",
+    "ابحث", "دور على", "اخر", "آخر", "اليوم", "النهارده", "حاليا", "حاليًا",
+    "اخبار", "أخبار", "مصادر", "بحث عن", "سعر", "اسعار", "أسعار", "طقس", "الطقس",
+)
+
+
+def should_search_web(query: str) -> bool:
+    text = " ".join((query or "").lower().split())
+    return any(term in text for term in _SEARCH_INTENT_TERMS)
 
 
 def _search_sync(query: str) -> list[dict[str, str]]:
