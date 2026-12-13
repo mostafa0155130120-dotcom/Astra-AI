@@ -38,6 +38,21 @@ The provider adapter must expose structured operations only. It must not expose 
 4. The provider executes only the approved action. A changed action requires a new approval.
 5. Astra inspects the resulting page state and records a redacted receipt. It reports success only when the provider confirms completion and the expected postcondition is observed. Ambiguous outcomes are never retried automatically.
 
+## Browserbase provider foundation
+
+The first live-provider adapter targets Browserbase because its documented API creates isolated cloud browser sessions that can be controlled through Playwright/CDP. The adapter is deliberately stateless: one authenticated Astra run creates one short-lived cloud session, executes a bounded action sequence, and releases the session. This avoids relying on a persistent websocket inside Vercel serverless functions.
+
+The adapter:
+- Requires server-side `BROWSERBASE_API_KEY` and `BROWSERBASE_PROJECT_ID`; the feature remains disabled unless `BROWSERBASE_ENABLED=true`.
+- Requests an explicit Browserbase project, a 5-minute maximum session, and Browserbase allowed-domain navigation restrictions.
+- Disables session recording and session logging by default.
+- Uses Playwright only over the returned remote CDP connection; it never launches or attaches to a local browser.
+- Revalidates the resulting URL after each action, bounds page text snapshots, and never returns filled values in receipts.
+- Requires each state-changing action index to be backed by an approval already consumed by the authenticated API.
+- Does not expose arbitrary JavaScript, file transfers, downloads, or browser debugging endpoints.
+
+The current adapter executes a complete bounded action sequence within one ephemeral run. It does not persist cookies or login state between runs. That is intentional for the first release: persistent browser identity needs a separate explicit opt-in, data deletion lifecycle, and retention review before it is enabled. The adapter is not yet wired to public API routes or the chat graph.
+
 ## Not implemented yet
 
 - No live browser provider, persistent remote browser session, frontend approval UI, or interactive action endpoint is enabled. The current session endpoints persist only owner-scoped configuration records.
