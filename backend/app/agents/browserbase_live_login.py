@@ -26,7 +26,7 @@ class BrowserbaseLiveLoginProvider:
             "Accept": "application/json",
         }
 
-    async def create_manual_login_session(self, context_id: str, hostname: str) -> tuple[str, str]:
+    async def create_manual_login_session(self, context_id: str, hostname: str) -> str:
         if not context_id or not hostname:
             raise ValueError("A Context ID and approved hostname are required.")
         payload = {
@@ -47,41 +47,40 @@ class BrowserbaseLiveLoginProvider:
             )
             response.raise_for_status()
             session = response.json()
-            if not isinstance(session, dict):
-                raise BrowserProviderError("Browserbase returned an invalid login session.")
-            session_id = session.get("id")
-            if (
-                not isinstance(session_id, str)
-                or not session_id
-                or len(session_id) > 200
-                or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in session_id)
-            ):
-                raise BrowserProviderError("Browserbase returned an invalid login session ID.")
-            try:
-                debug_response = await client.get(
-                    f"{self.api_url}/sessions/{session_id}/debug",
-                    headers=self._headers(),
-                    params={"expiresIn": 240},
-                )
-                debug_response.raise_for_status()
-                debug = debug_response.json()
-                live_url = debug.get("debuggerFullscreenUrl") if isinstance(debug, dict) else None
-                parsed = urlsplit(live_url or "")
-                if (
-                    parsed.scheme != "https"
-                    or not parsed.hostname
-                    or not (parsed.hostname == "browserbase.com" or parsed.hostname.endswith(".browserbase.com"))
-                    or parsed.username
-                    or parsed.password
-                ):
-                    raise BrowserProviderError("Browserbase returned an unsafe Live View URL.")
-                return session_id, live_url
-            except Exception:
-                try:
-                    await self.release_session(session_id)
-                except Exception:
-                    pass
-                raise
+        session_id = session.get("id") if isinstance(session, dict) else None
+        if (
+            not isinstance(session_id, str)
+            or not session_id
+            or len(session_id) > 200
+            or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in session_id)
+        ):
+            raise BrowserProviderError("Browserbase returned an invalid login session ID.")
+        return session_id
+
+    async def get_live_view_url(self, session_id: str) -> str:
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
+            raise ValueError("A valid Browserbase session ID is required.")
+        if any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in session_id):
+            raise ValueError("Invalid Browserbase session ID.")
+        async with self.http_client_factory(timeout=15.0) as client:
+            response = await client.get(
+                f"{self.api_url}/sessions/{session_id}/debug",
+                headers=self._headers(),
+                params={"expiresIn": 240},
+            )
+            response.raise_for_status()
+            debug = response.json()
+        live_url = debug.get("debuggerFullscreenUrl") if isinstance(debug, dict) else None
+        parsed = urlsplit(live_url or "")
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or not (parsed.hostname == "browserbase.com" or parsed.hostname.endswith(".browserbase.com"))
+            or parsed.username
+            or parsed.password
+        ):
+            raise BrowserProviderError("Browserbase returned an unsafe Live View URL.")
+        return live_url
 
     async def release_session(self, session_id: str) -> None:
         if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
