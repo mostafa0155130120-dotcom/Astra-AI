@@ -937,7 +937,7 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: s
             .order_by(DocumentChunk.id)
             .limit(5001)
         )
-        datasets.append((document.filename, list(result.all())))
+        datasets.append((document.filename, [(row[0], row[1]) for row in result.all()]))
     return build_csv_analysis_context(datasets, query=query)
 
 
