@@ -238,7 +238,7 @@ def test_persist_tool_execution_logs_stores_only_allowlisted_metadata():
             "operation": "create",
             "status": "completed",
             "verified": True,
-            "attempts": 1,
+            "attempts": "invalid",
             "result_count": 2,
             "description": "private task content",
             "body": "private email body",
@@ -254,6 +254,7 @@ def test_persist_tool_execution_logs_stores_only_allowlisted_metadata():
     assert row.tool == "task.create"
     assert row.status == "completed"
     assert row.verified is True
+    assert row.attempts == 1
     assert row.details == {"result_count": 2}
     assert "private task content" not in str(row.details)
     assert "never-store-this" not in str(row.details)
