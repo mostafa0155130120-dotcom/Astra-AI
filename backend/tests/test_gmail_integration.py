@@ -41,3 +41,119 @@ def test_gmail_approval_expiry_treats_naive_database_timestamp_as_utc():
     now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
     created_at = (now - timedelta(minutes=31)).replace(tzinfo=None)
     assert is_gmail_approval_expired(created_at, now)
+
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app import main as main_module
+from app.schemas import GmailSendRequest
+
+
+class FakeApprovalDb:
+    def __init__(self, approval=None, connection=None):
+        self.approval = approval
+        self.connection = connection
+        self.added = None
+        self.commits = 0
+
+    async def scalar(self, statement):
+        return self.connection if self.connection is not None else self.approval
+
+    def add(self, item):
+        self.added = item
+
+    async def commit(self):
+        self.commits += 1
+
+    async def refresh(self, item):
+        if getattr(item, "id", None) is None:
+            item.id = 91
+
+
+@pytest.mark.asyncio
+async def test_gmail_draft_creation_stores_pending_approval_without_sending():
+    db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
+    user = SimpleNamespace(id=8)
+    payload = GmailSendRequest(
+        to=["recipient@example.com"], subject="Project update", body="The draft body."
+    )
+
+    result = await main_module.create_gmail_approval(payload, db, user)
+
+    assert result["approval_id"] == 91
+    assert result["status"] == "pending"
+    assert db.added.action == "gmail.send"
+    assert db.added.approved is None
+    assert db.added.payload["to"] == ["recipient@example.com"]
+    assert db.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_gmail_approval_sends_once_and_rejects_replay(monkeypatch):
+    approval = SimpleNamespace(
+        id=12,
+        user_id=8,
+        action="gmail.send",
+        approved=None,
+        created_at=datetime.now(timezone.utc),
+        payload={"to": ["recipient@example.com"], "subject": "Hello", "body": "Draft"},
+    )
+    db = FakeApprovalDb(approval=approval)
+    calls = []
+
+    async def fake_send(user_id, to, subject, body, session):
+        calls.append((user_id, to, subject, body))
+        return {"sent": True, "message_id": "msg-123", "thread_id": "thread-123", "account": "owner@example.com"}
+
+    monkeypatch.setattr(main_module, "send_gmail_message", fake_send)
+    monkeypatch.setattr(main_module, "is_gmail_approval_expired", lambda created_at: False)
+
+    result = await main_module.approve_gmail_send(12, db, SimpleNamespace(id=8))
+
+    assert result["status"] == "sent"
+    assert result["verified"] is True
+    assert approval.action == "gmail.send.sent"
+    assert approval.approved is True
+    assert calls == [(8, ["recipient@example.com"], "Hello", "Draft")]
+    with pytest.raises(HTTPException) as error:
+        await main_module.approve_gmail_send(12, db, SimpleNamespace(id=8))
+    assert error.value.status_code == 409
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_gmail_send_failure_consumes_approval_to_prevent_duplicate():
+    approval = SimpleNamespace(
+        id=13,
+        user_id=8,
+        action="gmail.send",
+        approved=None,
+        created_at=datetime.now(timezone.utc),
+        payload={"to": ["recipient@example.com"], "subject": "Hello", "body": "Draft"},
+    )
+    db = FakeApprovalDb(approval=approval)
+    calls = 0
+
+    async def failing_send(*args):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("connection dropped after request")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(main_module, "send_gmail_message", failing_send)
+    monkeypatch.setattr(main_module, "is_gmail_approval_expired", lambda created_at: False)
+    try:
+        with pytest.raises(HTTPException) as error:
+            await main_module.approve_gmail_send(13, db, SimpleNamespace(id=8))
+        assert error.value.status_code == 502
+        assert approval.action == "gmail.send.outcome_unknown"
+        with pytest.raises(HTTPException) as replay_error:
+            await main_module.approve_gmail_send(13, db, SimpleNamespace(id=8))
+        assert replay_error.value.status_code == 409
+        assert calls == 1
+    finally:
+        monkeypatch.undo()
