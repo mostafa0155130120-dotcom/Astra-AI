@@ -38,3 +38,8 @@ def test_explicit_language_switch_overrides_history():
 
 def test_franco_style_is_not_confused_with_english_sentence():
     assert detect_response_style("Can you explain how this works?") == "English"
+
+
+def test_response_language_compatibility_helper_supports_franco():
+    from app.agents.graph import response_language
+    assert response_language("ana 3ayez afham") == "Franco-Arabic"
