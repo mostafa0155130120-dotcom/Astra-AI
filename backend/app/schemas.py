@@ -16,6 +16,7 @@ class TokenResponse(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     conversation_id: int | None = None
+    browser_session_id: int | None = None
     selected_agent: Literal["auto", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"] = "auto"
 
 class TaskCreate(BaseModel):
