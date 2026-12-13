@@ -6,11 +6,11 @@ A multi-agent AI assistant for students and knowledge workers. Astra combines a 
 
 - **Research:** live web discovery with source URLs and transparent search limitations.
 - **Coding:** programming help, debugging, and safe static Python snippet inspection (no arbitrary code execution).
-- **RAG / Knowledge:** user-uploaded PDF, DOCX, TXT, and CSV retrieval with filename/page citations.
+- **RAG / Knowledge:** user-uploaded PDF, DOCX, TXT, CSV, and XLSX retrieval with filename/page citations. XLSX ingestion currently reads the active worksheet only.
 - **Task:** create, list, filter, complete, and delete workspace tasks; set priority when creating.
 - **Memory:** save, list, search, and delete user-scoped workspace memories.
-- **Email:** produce polished, ready-to-send email drafts; Gmail mailbox access and sending are not enabled.
-- **Data Analyst:** deterministic CSV profiling, missing/duplicate checks, numeric and categorical summaries, and descriptive correlations.
+- **Email:** produce ready-to-send drafts; optionally connect a user's Gmail account and send only after explicit confirmation when OAuth is configured.
+- **Data Analyst:** deterministic CSV and XLSX profiling (active worksheet for XLSX), missing/duplicate checks, numeric and categorical summaries, and descriptive correlations.
 - **Browser:** safe read-only fetching and analysis of one public static webpage.
 
 The agents have distinct instructions and tool paths, but share a LangGraph supervisor and Gemini model adapter. They are not eight independent model deployments.
@@ -20,7 +20,8 @@ The agents have distinct instructions and tool paths, but share a LangGraph supe
 - Responsive Next.js chat interface, account registration/sign-in, guest workspaces, and same-origin API proxy.
 - FastAPI bearer-token authentication and user-scoped conversations.
 - SQLAlchemy async models backed by PostgreSQL.
-- Document upload and lexical BM25-style retrieval.
+- Document upload and hybrid sparse lexical retrieval (BM25, TF-IDF, reciprocal-rank fusion, and MMR); this is not dense-vector retrieval.
+- Per-user Gmail OAuth connection, encrypted refresh-token storage, status/disconnect, and explicit user-confirmed sending. Gmail requires owner-configured Google OAuth credentials.
 - GitHub Actions CI, Docker Compose, and a Render Blueprint starter.
 
 ## Quick start
@@ -36,11 +37,11 @@ For local development without Docker, install backend/requirements.txt, run the 
 
 Astra is an evolving MVP, not yet a production-ready general-purpose autonomous agent platform.
 
-- RAG currently uses lexical retrieval, not vector/hybrid search. Scanned PDFs need OCR.
-- Data analysis is bounded deterministic CSV profiling, not arbitrary pandas/Python or SQL execution; XLSX is not supported.
+- RAG uses sparse lexical hybrid retrieval, not neural embeddings or a vector database. Scanned PDFs need OCR.
+- Data analysis is bounded deterministic profiling (up to 5,000 rows and 30 displayed columns), not arbitrary pandas/Python or SQL execution. XLSX currently reads only the active worksheet.
 - Research snippets are unverified leads and search availability depends on external providers.
 - Browser supports one static public page and does not automate a real browser.
-- Email drafts only; Gmail OAuth and sending are not configured.
+- Gmail requests only the gmail.send and basic OpenID/email scopes; it does not read the mailbox. Sending requires a connected account and explicit user confirmation. Google OAuth test users/verification and production credentials must be configured by the owner.
 - Coding performs static inspection only and does not run code in a sandbox.
 - Agent execution is synchronous; durable jobs, retries, cancellation, and streaming are not implemented.
 - Database schema changes are not yet managed by Alembic migrations; rate limiting, account recovery, monitoring, and backup/restore processes remain required.
