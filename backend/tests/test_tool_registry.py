@@ -1,0 +1,33 @@
+from app.agents.tool_registry import (
+    ToolRisk,
+    can_execute_automatically,
+    get_tool_policy,
+    requires_explicit_approval,
+)
+
+
+def test_gmail_send_is_high_risk_and_requires_explicit_approval():
+    policy = get_tool_policy("gmail.send")
+    assert policy is not None
+    assert policy.risk is ToolRisk.HIGH
+    assert policy.external_side_effect is True
+    assert policy.verify_result is True
+    assert policy.requires_approval is True
+    assert can_execute_automatically("gmail.send") is False
+
+
+def test_native_task_and_memory_actions_are_registered_for_automatic_execution():
+    for name in ("task.list", "task.create", "task.update", "task.delete",
+                 "memory.read", "memory.create", "memory.delete"):
+        assert get_tool_policy(name) is not None
+        assert can_execute_automatically(name) is True
+
+
+def test_unknown_tools_fail_closed_and_require_approval():
+    assert get_tool_policy("shell.execute") is None
+    assert can_execute_automatically("shell.execute") is False
+    assert requires_explicit_approval("shell.execute") is True
+
+
+def test_tool_lookup_is_case_and_whitespace_normalized():
+    assert get_tool_policy(" Gmail.Send ") == get_tool_policy("gmail.send")
