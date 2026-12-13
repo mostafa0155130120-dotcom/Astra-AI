@@ -860,6 +860,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     await db.commit()
     run_id = run.id
     tool_trace: list[dict] = []
+    document_sources: list[dict] = []
     try:
         agent_message = payload.message
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
