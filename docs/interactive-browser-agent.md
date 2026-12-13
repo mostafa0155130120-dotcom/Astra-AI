@@ -51,6 +51,8 @@ The adapter:
 - Bounds page text snapshots and never returns filled values in receipts.
 - Requires each state-changing action index to be backed by an approval already consumed by the authenticated API.
 - Does not expose arbitrary JavaScript, file transfers, downloads, or browser debugging endpoints.
+- Handles common cookie-consent controls in guest sessions without requiring a website login: the default policy selects a clearly labelled reject-optional/necessary-only control; it never clicks Accept All by default. If no unambiguous control is found, the banner is left untouched.
+- Exposes explicit per-run choices: `reject_optional` (default), `ask` (never click automatically), and `accept_all` (only when the user explicitly selects it in the UI).
 
 The adapter executes a complete bounded action sequence within one ephemeral run. It does not persist cookies or login state between runs. The authenticated API exposes action-approval creation, approval confirmation/rejection, and run execution routes. Sensitive field values are not stored in the approvals table: only a keyed action digest, session owner, and session reference are persisted. The approval is atomically consumed before the external browser run, preventing replay if the provider fails. The frontend now includes a manual run builder, action-by-action approval/rejection controls, and bounded run receipts. Chat-graph planning and automatic generation of action plans are still pending.
 
@@ -58,8 +60,9 @@ The adapter executes a complete bounded action sequence within one ephemeral run
 
 - The Browserbase adapter and authenticated approval/run endpoints are implemented, but live execution remains disabled by default until server-side Browserbase credentials and the explicit feature flag are configured.
 - The manual frontend approval/execute flow is enabled for explicitly assembled action sequences; chat-graph planning and automatic action-plan generation are still pending.
-- Browser sessions are ephemeral per run; no browser cookies or authenticated state are imported from the user's local Chrome profile or persisted between runs.
-- No changes are made to Production. Next: add the frontend approval flow, integrate the Browser Agent with the authenticated run endpoint, and verify live execution against a harmless test domain before enabling broader use.
+- Browser sessions are ephemeral per run; site consent and login state are not persisted between runs yet. No browser cookies or authenticated state are imported from the user's local Chrome profile.
+- Guest browsing is intentional and does not block cookie consent. Website account login is a separate capability; when a site requires an account, the next planned slice is a user-controlled remote sign-in flow with isolated, per-user storage, never password capture by the agent.
+- No changes are made to Production. Next: connect the Browser Agent planner to the authenticated run endpoint, then validate cookie-consent behavior and a harmless guest browsing flow against a test domain.
 
 ## References
 
