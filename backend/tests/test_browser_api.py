@@ -180,7 +180,7 @@ async def test_browser_planner_returns_validated_review_only_plan(monkeypatch):
     monkeypatch.setattr(browser_api.settings, "google_api_key", "test-key")
     async def fake_generate_text(prompt):
         assert "example.com" in prompt
-        return '{"explanation":"Open the approved site and inspect it.","actions":[{"kind":"navigate","url":"https://example.com"},{"kind":"snapshot"}]}'
+        return '{"explanation":"Open the approved site and inspect it.","actions":[{"kind":"navigate","url":"https://example.com"},{"kind":"snapshot"},{"kind":"click","selector":"#continue"}]}'
     monkeypatch.setattr(browser_api, "generate_text", fake_generate_text)
     session = SimpleNamespace(id=23, status="ready", allowed_domains=["example.com"], user_id=5)
     result = await browser_api.create_browser_action_plan(
@@ -192,8 +192,9 @@ async def test_browser_planner_returns_validated_review_only_plan(monkeypatch):
     assert result["actions"] == [
         {"kind":"navigate","url":"https://example.com"},
         {"kind":"snapshot"},
+        {"kind":"click","selector":"#continue"},
     ]
-    assert result["requires_approval_indexes"] == []
+    assert result["requires_approval_indexes"] == [2]
 
 
 @pytest.mark.asyncio
