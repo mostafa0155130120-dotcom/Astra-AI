@@ -275,23 +275,36 @@ export default function Home() {
     if (res.ok) setMemories(items => items.filter(item => item.id !== id));
   }
 
+  async function loadToolExecutionHistory(runId: number, accessToken: string) {
+    try {
+      const historyRes = await fetch("/api/agent-runs/" + runId + "/tool-executions", {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      const historyData = await readApiResponse<ToolExecutionHistory>(historyRes);
+      if (!historyRes.ok) throw new Error("Could not load tool execution history");
+      setToolHistory(historyData);
+      setToolHistoryNotice("");
+    } catch {
+      setToolHistory(null);
+      setToolHistoryNotice("تعذر تحميل سجل تنفيذ الأدوات لهذه المحادثة.");
+    }
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault(); if(!input.trim() || busy) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
-      const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
-      if (typeof data.run_id === "number") {
-        try {
-          const historyRes = await fetch("/api/agent-runs/" + data.run_id + "/tool-executions", { headers: { Authorization: "Bearer " + token } });
-          const historyData = await readApiResponse<ToolExecutionHistory>(historyRes);
-          if (!historyRes.ok) throw new Error("Could not load tool execution history");
-          setToolHistory(historyData);
-          setToolHistoryNotice("");
-        } catch {
-          setToolHistory(null);
-          setToolHistoryNotice("تعذر تحميل سجل تنفيذ الأدوات لهذه المحادثة.");
+      const data=await readApiResponse(res);
+      if (!res.ok) {
+        const failedRunId = Number(res.headers.get("X-Agent-Run-ID"));
+        if (Number.isSafeInteger(failedRunId) && failedRunId > 0) {
+          await loadToolExecutionHistory(failedRunId, token);
         }
+        throw new Error(data.detail || "Request failed");
+      }
+      if (typeof data.run_id === "number") {
+        await loadToolExecutionHistory(data.run_id, token);
       } else {
         setToolHistory(null);
         setToolHistoryNotice("سجل التنفيذ غير متاح لهذا التشغيل.");
