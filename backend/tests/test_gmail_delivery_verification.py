@@ -662,9 +662,11 @@ def test_retrieve_document_context_persists_only_selected_document_provenance(mo
     monkeypatch.setattr(main_module, "rank_document_chunks", lambda chunks, query, **kwargs: chunks[:2])
 
     import asyncio
-    context = asyncio.run(main_module.retrieve_document_context(FakeDb(), 8, "find it", run_id=55))
+    context, sources = asyncio.run(main_module.retrieve_document_context(FakeDb(), 8, "find it", run_id=55))
 
     assert "selected passage" in context
+    assert sources[0]["filename"] == "report.pdf"
+    assert sources[0]["chunk_count"] == 2
     assert len(captured) == 1
     assert captured[0].user_id == 8
     assert captured[0].agent_run_id == 55
