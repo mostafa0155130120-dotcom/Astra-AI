@@ -79,3 +79,12 @@ def test_arabic_multi_agent_workflow_routes_to_coordinator():
     message = "حلل ملف البيانات وبعدين اعمل مهام بالنتائج"
     assert build_collaboration_plan(message) == ["data_analyst", "task"]
     assert route({"message": message}) == "coordinator"
+
+
+
+def test_arabic_gmail_mailbox_check_routes_to_email_agent():
+    assert route({"message": "اتشيك للميل بتاعي"}) == "email"
+
+
+def test_english_gmail_inbox_check_routes_to_email_agent():
+    assert route({"message": "Please check my inbox"}) == "email"
