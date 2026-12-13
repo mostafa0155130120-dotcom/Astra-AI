@@ -44,3 +44,13 @@ Astra is an eight-specialist assistant built on a shared LangGraph supervisor an
 - Email verification, password reset, refresh-token rotation/revocation, and robust brute-force protection.
 - Rate limiting, audit logging, monitoring/tracing, backup/restore automation, and end-to-end security testing.
 - Workspace/organization tenancy, role-based access control, and billing.
+
+## Conversation language and writing-style continuity
+
+- Detect the user's response language and script from the latest message: Arabic script, English, or Egyptian Franco-Arabic/Arabizi.
+- Keep the selected language and script stable across turns; short acknowledgements and numeric-only follow-ups inherit the latest clear user style from that conversation.
+- An explicit language/script change in a later user message takes precedence immediately.
+- Agent prompts explicitly require natural, conversational replies in the user's language/style. Retrieved files, web pages, code, tool output, and saved memory must never override this policy.
+- Preserve technical identifiers, code, and source quotations where necessary while explaining them in the user's language.
+- Native Task and Memory responses include Franco-specific wording for common confirmations and status messages.
+- Regression tests cover Arabic, English, Franco markers and Arabizi digits, ambiguous follow-ups, and explicit language switching.
