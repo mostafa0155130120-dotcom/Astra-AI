@@ -21,16 +21,17 @@ class ToolPolicy:
     requires_approval: bool = False
     external_side_effect: bool = False
     verify_result: bool = True
+    requires_explicit_intent: bool = False
 
 
 _TOOL_POLICIES: dict[str, ToolPolicy] = {
     "task.list": ToolPolicy("task.list", ToolRisk.LOW),
     "task.create": ToolPolicy("task.create", ToolRisk.LOW),
     "task.update": ToolPolicy("task.update", ToolRisk.LOW),
-    "task.delete": ToolPolicy("task.delete", ToolRisk.MEDIUM),
+    "task.delete": ToolPolicy("task.delete", ToolRisk.MEDIUM, requires_explicit_intent=True),
     "memory.read": ToolPolicy("memory.read", ToolRisk.LOW),
     "memory.create": ToolPolicy("memory.create", ToolRisk.LOW),
-    "memory.delete": ToolPolicy("memory.delete", ToolRisk.MEDIUM),
+    "memory.delete": ToolPolicy("memory.delete", ToolRisk.MEDIUM, requires_explicit_intent=True),
     "gmail.send": ToolPolicy(
         "gmail.send",
         ToolRisk.HIGH,
@@ -49,10 +50,18 @@ def get_tool_policy(name: str) -> ToolPolicy | None:
 def can_execute_automatically(name: str) -> bool:
     """Only enabled, registered, non-approval actions may run automatically."""
     policy = get_tool_policy(name)
-    return bool(policy and policy.enabled and not policy.requires_approval)
+    return bool(policy and policy.enabled and not policy.requires_approval and not policy.requires_explicit_intent)
 
 
 def requires_explicit_approval(name: str) -> bool:
     """Unknown tools are not considered safe and therefore cannot auto-execute."""
     policy = get_tool_policy(name)
     return policy is None or not policy.enabled or policy.requires_approval
+
+
+def can_execute_with_explicit_intent(name: str, explicit_intent: bool = False) -> bool:
+    """Allow guarded actions only when the current user message directly requests them."""
+    policy = get_tool_policy(name)
+    if policy is None or not policy.enabled or policy.requires_approval:
+        return False
+    return not policy.requires_explicit_intent or explicit_intent
