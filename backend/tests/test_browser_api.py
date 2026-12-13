@@ -1,0 +1,158 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app.agents import browser_api
+from app.agents.browser_approval import browser_action_digest
+from app.agents.browser_automation import BrowserAction, BrowserActionKind
+from app.agents.browserbase_provider import (
+    BrowserbaseActionReceipt,
+    BrowserbaseRunReceipt,
+)
+
+
+class FakeDb:
+    def __init__(self, scalar_values=None):
+        self.scalar_values = list(scalar_values or [])
+        self.added = None
+        self.commits = 0
+
+    def add(self, item):
+        self.added = item
+
+    async def scalar(self, statement):
+        return self.scalar_values.pop(0)
+
+    async def commit(self):
+        self.commits += 1
+
+    async def refresh(self, item):
+        item.id = 91
+
+
+def test_browser_action_digest_is_keyed_and_changes_with_exact_action():
+    action = BrowserAction(BrowserActionKind.FILL, selector="#password", value="secret")
+    digest = browser_action_digest(action, b"strong-test-signing-key-32-bytes!!")
+    assert digest != browser_action_digest(
+        BrowserAction(BrowserActionKind.FILL, selector="#password", value="other"),
+        b"strong-test-signing-key-32-bytes!!",
+    )
+    assert digest != browser_action_digest(action, b"different-test-signing-key-32bytes")
+
+
+@pytest.mark.asyncio
+async def test_browser_approval_persists_digest_not_sensitive_input():
+    session = SimpleNamespace(
+        id=23, status="ready", allowed_domains=["example.com"], user_id=5
+    )
+    db = FakeDb([session])
+    payload = browser_api.BrowserApprovalCreate(
+        session_id=23,
+        action=browser_api.BrowserActionPayload(
+            kind="fill", selector="#password", value="secret-value"
+        ),
+    )
+    result = await browser_api.create_browser_approval(payload, db, SimpleNamespace(id=5))
+
+    assert result["status"] == "pending"
+    assert db.added.action == "browser.action"
+    assert "secret-value" not in repr(db.added.payload)
+    assert db.added.payload["session_id"] == 23
+    assert len(db.added.payload["action_digest"]) == 64
+
+
+@pytest.mark.asyncio
+async def test_browser_approval_rejects_action_changed_after_request():
+    key = browser_api.settings.secret_key.encode("utf-8")
+    original = BrowserAction(BrowserActionKind.FILL, selector="#email", value="a@example.com")
+    approval = SimpleNamespace(
+        id=91,
+        action="browser.action",
+        approved=None,
+        payload={
+            "session_id": 23,
+            "action_digest": browser_action_digest(original, key),
+        },
+        created_at=datetime.now(timezone.utc),
+    )
+    session = SimpleNamespace(
+        id=23, status="ready", allowed_domains=["example.com"], user_id=5
+    )
+    db = FakeDb([approval, session])
+    changed = browser_api.BrowserApprovalDecision(
+        action=browser_api.BrowserActionPayload(
+            kind="fill", selector="#email", value="other@example.com"
+        )
+    )
+    with pytest.raises(HTTPException) as error:
+        await browser_api.approve_browser_action(91, changed, db, SimpleNamespace(id=5))
+    assert error.value.status_code == 409
+    assert approval.approved is None
+    assert db.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monkeypatch):
+    monkeypatch.setattr(browser_api, "_require_provider", lambda: None)
+    session = SimpleNamespace(
+        id=23, status="ready", allowed_domains=["example.com"], user_id=5
+    )
+    action = BrowserAction(BrowserActionKind.CLICK, selector="#continue")
+    approval = SimpleNamespace(
+        id=91,
+        action="browser.action",
+        approved=True,
+        payload={
+            "session_id": 23,
+            "action_digest": browser_action_digest(
+                action, browser_api.settings.secret_key.encode("utf-8")
+            ),
+        },
+        created_at=datetime.now(timezone.utc),
+    )
+    db = FakeDb([session, approval])
+    captured = {}
+
+    class FakeProvider:
+        def __init__(self, api_key, project_id):
+            captured["configured"] = bool(api_key and project_id)
+
+        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes):
+            captured["user_id"] = user_id
+            captured["approved_indexes"] = approved_action_indexes
+            return BrowserbaseRunReceipt(
+                provider="browserbase",
+                provider_session_id="remote-1",
+                status="completed",
+                actions=(
+                    BrowserbaseActionReceipt(
+                        action_id="a1",
+                        kind="click",
+                        status="completed",
+                        verified=False,
+                        origin="https://example.com",
+                        title="Example",
+                        snapshot=None,
+                        completed_at=datetime.now(timezone.utc).isoformat(),
+                        note="Action dispatched; outcome not independently verified.",
+                    ),
+                ),
+                note="ephemeral",
+            )
+
+    monkeypatch.setattr(browser_api, "BrowserbaseProvider", FakeProvider)
+    payload = browser_api.BrowserRunRequest(
+        session_id=23,
+        actions=[browser_api.BrowserActionPayload(kind="click", selector="#continue")],
+        approvals=[browser_api.BrowserApprovalBinding(action_index=0, approval_id=91)],
+    )
+    result = await browser_api.run_browser_actions(payload, db, SimpleNamespace(id=5))
+
+    assert result["status"] == "completed"
+    assert approval.action == "browser.action.consumed"
+    assert approval.approved is False
+    assert db.commits == 1
+    assert captured["approved_indexes"] == {0}
+    assert captured["user_id"] == "5"
