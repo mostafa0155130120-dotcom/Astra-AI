@@ -352,3 +352,38 @@ async def test_coordinator_does_not_retry_permanent_agent_errors(monkeypatch):
         "retry_reason": "non_retryable_error",
     }]
     assert result["workflow_status"] == "failed"
+
+
+
+def test_task_persistence_skips_existing_tasks_case_and_whitespace_insensitively():
+    from app.agents.tools import filter_new_task_items
+
+    assert filter_new_task_items(
+        [
+            "Add integration tests",
+            "Write deployment documentation",
+            "ADD   INTEGRATION TESTS",
+            "Write deployment documentation",
+        ],
+        [" add integration   tests "],
+    ) == ["Write deployment documentation"]
+
+
+def test_task_persistence_does_not_duplicate_completed_or_pending_task_descriptions():
+    from app.agents.tools import filter_new_task_items
+
+    # Existing descriptions are queried regardless of task status, so completion
+    # does not cause a repeated request to recreate the same item.
+    assert filter_new_task_items(
+        ["Review the API contract"],
+        ["Review the API contract"],
+    ) == []
+
+
+def test_task_persistence_keeps_distinct_items_for_the_same_user():
+    from app.agents.tools import filter_new_task_items
+
+    assert filter_new_task_items(
+        ["Review API contract", "Add API contract tests"],
+        ["Review database schema"],
+    ) == ["Review API contract", "Add API contract tests"]
