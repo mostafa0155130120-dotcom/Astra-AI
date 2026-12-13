@@ -3,20 +3,22 @@ import { FormEvent, useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
+type DocumentSearchResult = { document_id: number; filename: string; file_type: string; chunk_id: number; page_number: number | null; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; snippet: string };
+type DocumentChunkPreview = { id: number; page_number: number | null; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; content: string };
+type DocumentPreview = { document_id: number; filename: string; file_type: string; offset: number; limit: number; chunks: DocumentChunkPreview[] };
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
-type GmailStatus = { connected: boolean; email: string | null };
-const agents = [
-  { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
-  { id: "research", label: "⌕ Research", description: "Research and answers" },
-  { id: "coding", label: "⌘ Coding", description: "Code and debugging" },
-  { id: "rag", label: "▤ RAG", description: "Documents and knowledge" },
-  { id: "task", label: "✓ Tasks", description: "Planning and tasks" },
-  { id: "memory", label: "◉ Memory", description: "Personal memory" },
-  { id: "email", label: "✉ Email", description: "Email assistance" },
-  { id: "data_analyst", label: "▦ Data Analyst", description: "Data analysis" },
-  { id: "browser", label: "◎ Browser", description: "Web browsing" },
-] as const;
+type GmailStatus = { connected: boolean; email: string | null; read_only?: boolean; needs_reconnect?: boolean };
+type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
+type GmailMessageDetail = GmailMessage & { body: string; account: string };
+type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
+type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
+type RunDocumentRetrievalDetail = { chunk_id: number | null; page_number: number | null; parent_chunk_ids?: number[]; parent_page_numbers?: number[]; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; retrieval_score: number; rerank_score: number; retrieval_method: string; retrieval_reason: string; score_components: { bm25?: number; tfidf_cosine?: number; dense_cosine?: number; query_term_coverage?: number; exact_phrase_match?: boolean } };
+type RunDocumentSource = { document_id: number | null; filename: string; file_type: string; page_numbers: number[]; chunk_count: number; context_chunk_count?: number; retrieval_details?: RunDocumentRetrievalDetail[]; created_at: string };
+type RunDocumentSources = { run_id: number; documents: RunDocumentSource[] };
+type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
+type ConversationItem = { id: number; title: string; created_at: string };
+
 
 async function readApiResponse<T = any>(res: Response): Promise<T> {
   const raw = await res.text();
@@ -40,20 +42,51 @@ export default function Home() {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [conversationId,setConversationId] = useState<number|undefined>();
-  const [selectedAgent,setSelectedAgent] = useState("auto");
+  const [toolHistory,setToolHistory] = useState<ToolExecutionHistory | null>(null);
+  const [toolHistoryNotice,setToolHistoryNotice] = useState("");
+  const [runDocumentSources,setRunDocumentSources] = useState<RunDocumentSource[]>([]);
+  const [conversationRuns,setConversationRuns] = useState<ConversationRun[]>([]);
+  const [selectedRunId,setSelectedRunId] = useState<number | undefined>();
+  const [conversations,setConversations] = useState<ConversationItem[]>([]);
+  const [loadingConversationId,setLoadingConversationId] = useState<number | null>(null);
+  const [conversationNotice,setConversationNotice] = useState("");
+  const [conversationSearch,setConversationSearch] = useState("");
+  const [editingConversationId,setEditingConversationId] = useState<number | null>(null);
+  const [editingConversationTitle,setEditingConversationTitle] = useState("");
+  const [savingConversation,setSavingConversation] = useState(false);
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
+  const [embeddingBackfillBusy,setEmbeddingBackfillBusy] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
+  const [documentSearch,setDocumentSearch] = useState("");
+  const [documentSearchBusy,setDocumentSearchBusy] = useState(false);
+  const [documentSearchResults,setDocumentSearchResults] = useState<DocumentSearchResult[]>([]);
+  const [documentPreview,setDocumentPreview] = useState<DocumentPreview | null>(null);
+  const [documentPreviewBusy,setDocumentPreviewBusy] = useState(false);
   const [tasks,setTasks] = useState<TaskItem[]>([]);
   const [taskDraft,setTaskDraft] = useState("");
   const [memories,setMemories] = useState<MemoryItem[]>([]);
   const [memoryDraft,setMemoryDraft] = useState("");
   const [gmailStatus,setGmailStatus] = useState<GmailStatus>({connected:false,email:null});
-  const [gmailTo,setGmailTo] = useState("");
-  const [gmailSubject,setGmailSubject] = useState("");
-  const [gmailBody,setGmailBody] = useState("");
   const [gmailBusy,setGmailBusy] = useState(false);
   const [gmailNotice,setGmailNotice] = useState("");
+  const [gmailQuery,setGmailQuery] = useState("in:inbox newer_than:14d");
+  const [gmailMessages,setGmailMessages] = useState<GmailMessage[]>([]);
+  const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);
+
+  async function refreshConversations(accessToken: string, query = conversationSearch) {
+    try {
+      const url = "/api/conversations" + (query.trim() ? "?q=" + encodeURIComponent(query.trim()) : "");
+      const res = await fetch(url, {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      if (!res.ok) throw new Error("Could not load conversations");
+      setConversations(await readApiResponse<ConversationItem[]>(res));
+      setConversationNotice("");
+    } catch {
+      setConversationNotice("تعذر تحميل المحادثات السابقة.");
+    }
+  }
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
@@ -79,7 +112,11 @@ export default function Home() {
           if (check.ok) {
             if (!active) return;
             setToken(savedToken);
-            if (active) await refreshWorkspace(savedToken);
+            if (active) {
+              await refreshWorkspace(savedToken);
+              await refreshConversations(savedToken);
+              await restoreActiveConversation(savedToken);
+            }
             return;
           }
           sessionStorage.removeItem("astra_guest_token");
@@ -91,6 +128,8 @@ export default function Home() {
         sessionStorage.setItem("astra_guest_token", data.access_token);
         setToken(data.access_token);
         await refreshWorkspace(data.access_token);
+        await refreshConversations(data.access_token);
+        await restoreActiveConversation(data.access_token);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Could not start Astra");
       }
@@ -119,28 +158,42 @@ export default function Home() {
       const res = await fetch("/api/integrations/gmail", {method:"DELETE",headers:{Authorization:"Bearer "+token}});
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Could not disconnect Gmail");
-      setGmailStatus({connected:false,email:null}); setGmailNotice("Gmail disconnected.");
+      setGmailStatus({connected:false,email:null,read_only:false,needs_reconnect:false}); setGmailNotice("Gmail disconnected.");
     } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not disconnect Gmail"); }
     finally { setGmailBusy(false); }
   }
 
-  async function sendGmail(e: FormEvent) {
-    e.preventDefault();
-    if (!token || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()) return;
-    if (!window.confirm("Send this email now from " + (gmailStatus.email || "your connected Gmail account") + " to " + gmailTo + "?")) return;
+
+  async function searchGmail(e?: FormEvent) {
+    e?.preventDefault();
+    if (!token || !gmailStatus.connected) return;
+    setGmailBusy(true); setGmailNotice(""); setGmailSelectedMessage(null);
+    try {
+      const res = await fetch("/api/integrations/gmail/messages?q=" + encodeURIComponent(gmailQuery) + "&limit=10", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{messages:GmailMessage[];detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not search Gmail");
+      setGmailMessages(data.messages || []);
+      setGmailNotice((data.messages || []).length ? "Found " + data.messages.length + " messages." : "No matching emails found.");
+    } catch (err) {
+      setGmailNotice(err instanceof Error ? err.message : "Could not search Gmail");
+    } finally { setGmailBusy(false); }
+  }
+
+  async function openGmailMessage(messageId: string) {
+    if (!token) return;
     setGmailBusy(true); setGmailNotice("");
     try {
-      const res = await fetch("/api/integrations/gmail/send", {
-        method:"POST",
-        headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
-        body:JSON.stringify({to:gmailTo.split(",").map(value=>value.trim()).filter(Boolean),subject:gmailSubject,body:gmailBody})
+      const res = await fetch("/api/integrations/gmail/messages/" + encodeURIComponent(messageId), {
+        headers: { Authorization: "Bearer " + token },
       });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Email could not be sent");
-      setGmailNotice("Email sent successfully.");
-      setGmailTo(""); setGmailSubject(""); setGmailBody("");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Email could not be sent"); }
-    finally { setGmailBusy(false); }
+      const data = await readApiResponse<GmailMessageDetail & {detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not open this email");
+      setGmailSelectedMessage(data);
+    } catch (err) {
+      setGmailNotice(err instanceof Error ? err.message : "Could not open this email");
+    } finally { setGmailBusy(false); }
   }
 
   async function authenticate(e: FormEvent) {
@@ -153,6 +206,8 @@ export default function Home() {
       sessionStorage.setItem("astra_guest_token", data.access_token);
       setToken(data.access_token);
       await refreshWorkspace(data.access_token);
+      await refreshConversations(data.access_token);
+      await restoreActiveConversation(data.access_token);
     } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
     finally { setBusy(false); }
   }
@@ -169,7 +224,6 @@ export default function Home() {
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Upload failed");
       setDocuments(items=>[{id:data.id,filename:data.filename,file_type:data.file_type,chunk_count:data.chunk_count},...items]);
-      setSelectedAgent("rag");
       setDocumentNotice("تم رفع الملف وتجهيزه للبحث بنجاح.");
     } catch(err) {
       setDocumentNotice(err instanceof Error ? err.message : "تعذر رفع الملف");
@@ -179,9 +233,94 @@ export default function Home() {
     }
   }
 
+  async function backfillDocumentEmbeddings() {
+    if (!token || embeddingBackfillBusy) return;
+    setEmbeddingBackfillBusy(true);
+    setDocumentNotice("");
+    try {
+      const res = await fetch("/api/documents/embeddings/backfill?batch_size=64", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{processed:number;remaining:number;embedding_model:string;detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not build the semantic index");
+      setDocumentNotice(data.remaining > 0
+        ? `تم إنشاء Embeddings لـ ${data.processed} مقطع. متبقي ${data.remaining}؛ اضغط مرة أخرى لاستكمال الفهرسة.`
+        : `اكتملت الفهرسة الدلالية. تمت معالجة ${data.processed} مقطع باستخدام ${data.embedding_model}.`);
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر إنشاء الفهرس الدلالي.");
+    } finally {
+      setEmbeddingBackfillBusy(false);
+    }
+  }
+
   async function removeDocument(id: number) {
-    const res = await fetch("/api/documents/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
-    if (res.ok) setDocuments(items=>items.filter(item=>item.id!==id));
+    const document = documents.find(item => item.id === id);
+    if (!document || !token || !window.confirm("Delete " + document.filename + " and its indexed chunks? Past run source records will remain as metadata.")) return;
+    try {
+      const res = await fetch("/api/documents/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+      const data = await readApiResponse(res);
+      if (!res.ok) throw new Error(data.detail || "Could not delete document");
+      setDocuments(items=>items.filter(item=>item.id!==id));
+      setDocumentNotice("تم حذف المستند وفهرسته من مساحة العمل. سجل المصادر السابق محفوظ.");
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر حذف المستند.");
+    }
+  }
+
+  async function searchDocuments(e: FormEvent) {
+    e.preventDefault();
+    const query = documentSearch.trim();
+    if (!token) return;
+    if (!query) { setDocumentSearchResults([]); return; }
+    if (query.length < 2) { setDocumentNotice("اكتب حرفين على الأقل للبحث داخل محتوى المستندات."); return; }
+    setDocumentSearchBusy(true);
+    setDocumentNotice("");
+    try {
+      const res = await fetch("/api/documents/search?q=" + encodeURIComponent(query) + "&limit=50", { headers: { Authorization: "Bearer " + token } });
+      const data = await readApiResponse<{ results: DocumentSearchResult[]; detail?: string }>(res);
+      if (!res.ok) throw new Error(data.detail || "تعذر البحث داخل المستندات.");
+      setDocumentSearchResults(data.results || []);
+      setDocumentPreview(null);
+      if (!data.results?.length) setDocumentNotice("لم يتم العثور على نتائج داخل المستندات.");
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر البحث داخل المستندات.");
+    } finally { setDocumentSearchBusy(false); }
+  }
+
+  async function previewDocument(id: number, query = "") {
+    if (!token) return;
+    setDocumentPreviewBusy(true);
+    setDocumentNotice("");
+    try {
+      const params = new URLSearchParams({ limit: "50" });
+      if (query.trim()) params.set("q", query.trim());
+      const res = await fetch("/api/documents/" + id + "/chunks?" + params.toString(), { headers: { Authorization: "Bearer " + token } });
+      const data = await readApiResponse<DocumentPreview & { detail?: string }>(res);
+      if (!res.ok) throw new Error(data.detail || "تعذر فتح معاينة المستند.");
+      setDocumentPreview(data);
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر فتح معاينة المستند.");
+    } finally { setDocumentPreviewBusy(false); }
+  }
+
+  async function renameDocument(id: number) {
+    const document = documents.find(item => item.id === id);
+    if (!document || !token) return;
+    const proposed = window.prompt("New filename (keep the ." + document.file_type + " extension):", document.filename);
+    if (proposed === null) return;
+    const filename = proposed.trim();
+    if (!filename || filename.length > 255) { setDocumentNotice("اسم الملف مطلوب وبحد أقصى 255 حرفًا."); return; }
+    try {
+      const res = await fetch("/api/documents/" + id + "?filename=" + encodeURIComponent(filename), { method: "PATCH", headers: { Authorization: "Bearer " + token } });
+      const data = await readApiResponse<{ id: number; filename: string; detail?: string }>(res);
+      if (!res.ok) throw new Error(data.detail || "تعذر إعادة تسمية الملف.");
+      setDocuments(items => items.map(item => item.id === id ? { ...item, filename: data.filename } : item));
+      setDocumentPreview(current => current?.document_id === id ? { ...current, filename: data.filename } : current);
+      setDocumentNotice("تم تحديث اسم المستند.");
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر إعادة تسمية الملف.");
+    }
   }
 
   async function addTask(e: FormEvent) {
@@ -234,25 +373,252 @@ export default function Home() {
     if (res.ok) setMemories(items => items.filter(item => item.id !== id));
   }
 
+  async function loadToolExecutionHistory(runId: number, accessToken: string) {
+    try {
+      const historyRes = await fetch("/api/agent-runs/" + runId + "/tool-executions", {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      const historyData = await readApiResponse<ToolExecutionHistory>(historyRes);
+      if (!historyRes.ok) throw new Error("Could not load tool execution history");
+      setToolHistory(historyData);
+      setToolHistoryNotice("");
+    } catch {
+      setToolHistory(null);
+      setToolHistoryNotice("تعذر تحميل سجل تنفيذ الأدوات لهذه المحادثة.");
+    }
+    try {
+      const documentsRes = await fetch("/api/agent-runs/" + runId + "/document-sources", {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      if (!documentsRes.ok) throw new Error("Could not load RAG document history");
+      const documentsData = await readApiResponse<{ document_sources: RunDocumentSource[] }>(documentsRes);
+      setRunDocumentSources(documentsData.document_sources || []);
+    } catch {
+      setRunDocumentSources([]);
+    }
+  }
+
+  async function restoreActiveConversation(accessToken: string) {
+    const savedConversationId = Number(sessionStorage.getItem("astra_active_conversation_id"));
+    if (!Number.isSafeInteger(savedConversationId) || savedConversationId <= 0) return;
+    try {
+      const headers = { Authorization: "Bearer " + accessToken };
+      const [messagesRes, runsRes] = await Promise.all([
+        fetch("/api/conversations/" + savedConversationId + "/messages", { headers }),
+        fetch("/api/conversations/" + savedConversationId + "/agent-runs", { headers }),
+      ]);
+      if (messagesRes.status === 404 || runsRes.status === 404) {
+        sessionStorage.removeItem("astra_active_conversation_id");
+        return;
+      }
+      const [messageRows, runs] = await Promise.all([
+        readApiResponse<Message[]>(messagesRes),
+        readApiResponse<ConversationRun[]>(runsRes),
+      ]);
+      if (!messagesRes.ok || !runsRes.ok) throw new Error("Could not restore conversation");
+      setConversationId(savedConversationId);
+      setMessages(messageRows.map(item => ({ role: item.role, content: item.content })));
+      setConversationRuns(runs);
+      const latestRun = runs[0];
+      setSelectedRunId(latestRun?.run_id);
+      if (latestRun) {
+        await loadToolExecutionHistory(latestRun.run_id, accessToken);
+      } else {
+        setToolHistory(null);
+        setRunDocumentSources([]);
+        setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
+      }
+    } catch {
+      setToolHistory(null);
+      setToolHistoryNotice("تعذر استعادة المحادثة وسجل التنفيذ.");
+    }
+  }
+
+  async function saveConversationTitle(id: number) {
+    const title = editingConversationTitle.trim();
+    if (!title || title.length > 200 || !token || savingConversation) return;
+    setSavingConversation(true);
+    try {
+      const res = await fetch("/api/conversations/" + id + "?title=" + encodeURIComponent(title), {
+        method: "PATCH",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{ id: number; title: string } | { detail?: string }>(res);
+      if (!res.ok) throw new Error("detail" in data && data.detail ? data.detail : "تعذر إعادة تسمية المحادثة.");
+      setEditingConversationId(null);
+      setEditingConversationTitle("");
+      await refreshConversations(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر إعادة تسمية المحادثة.");
+    } finally {
+      setSavingConversation(false);
+    }
+  }
+
+  async function removeConversation(id: number) {
+    if (!token || busy || loadingConversationId !== null) return;
+    if (!window.confirm("هل أنت متأكد من حذف هذه المحادثة ورسائلها وسجل تشغيلاتها؟ لا يمكن التراجع عن الحذف.")) return;
+    setSavingConversation(true);
+    try {
+      const res = await fetch("/api/conversations/" + id, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{ deleted?: boolean; detail?: string }>(res);
+      if (!res.ok || !data.deleted) throw new Error(data.detail || "تعذر حذف المحادثة.");
+      if (conversationId === id) startNewConversation();
+      setConversations(items => items.filter(item => item.id !== id));
+      setEditingConversationId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر حذف المحادثة.");
+    } finally {
+      setSavingConversation(false);
+    }
+  }
+
+  async function openConversation(id: number) {
+    if (!token || busy || loadingConversationId === id) return;
+    setLoadingConversationId(id);
+    setError("");
+    setToolHistory(null);
+    setRunDocumentSources([]);
+    setToolHistoryNotice("");
+    setMessages([]);
+    setConversationRuns([]);
+    setSelectedRunId(undefined);
+    try {
+      const headers = { Authorization: "Bearer " + token };
+      const [messagesRes, runsRes] = await Promise.all([
+        fetch("/api/conversations/" + id + "/messages", { headers }),
+        fetch("/api/conversations/" + id + "/agent-runs", { headers }),
+      ]);
+      if (messagesRes.status === 404 || runsRes.status === 404) {
+        throw new Error("المحادثة غير موجودة أو لا تملك صلاحية الوصول إليها.");
+      }
+      const [messageRows, runs] = await Promise.all([
+        readApiResponse<Message[]>(messagesRes),
+        readApiResponse<ConversationRun[]>(runsRes),
+      ]);
+      if (!messagesRes.ok || !runsRes.ok) throw new Error("تعذر تحميل المحادثة.");
+      setConversationId(id);
+      sessionStorage.setItem("astra_active_conversation_id", String(id));
+      setMessages(messageRows.map(item => ({ role: item.role, content: item.content })));
+      setConversationRuns(runs);
+      const latestRun = runs[0];
+      setSelectedRunId(latestRun?.run_id);
+      if (latestRun) {
+        await loadToolExecutionHistory(latestRun.run_id, token);
+      } else {
+        setToolHistory(null);
+        setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر فتح المحادثة.");
+    } finally {
+      setLoadingConversationId(null);
+    }
+  }
+
+  function startNewConversation() {
+    if (busy || loadingConversationId !== null) return;
+    sessionStorage.removeItem("astra_active_conversation_id");
+    setConversationId(undefined);
+    setMessages([]);
+    setConversationRuns([]);
+    setSelectedRunId(undefined);
+    setToolHistory(null);
+    setRunDocumentSources([]);
+    setToolHistoryNotice("");
+    setError("");
+  }
+
   async function send(e: FormEvent) {
-    e.preventDefault(); if(!input.trim() || busy) return;
+    e.preventDefault(); if(!input.trim() || busy || loadingConversationId !== null) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
-      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
-      const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
-      setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
+      const data=await readApiResponse(res);
+      if (!res.ok) {
+        const failedRunId = Number(res.headers.get("X-Agent-Run-ID"));
+        const failedConversationId = Number(res.headers.get("X-Agent-Conversation-ID"));
+        if (Number.isSafeInteger(failedConversationId) && failedConversationId > 0) {
+          setConversationId(failedConversationId);
+          sessionStorage.setItem("astra_active_conversation_id", String(failedConversationId));
+          await refreshConversations(token);
+        }
+        if (Number.isSafeInteger(failedConversationId) && failedConversationId > 0 && Number.isSafeInteger(failedRunId) && failedRunId > 0) {
+          const runsRes = await fetch("/api/conversations/" + failedConversationId + "/agent-runs", {
+            headers: { Authorization: "Bearer " + token },
+          });
+          if (runsRes.ok) {
+            const runs = await readApiResponse<ConversationRun[]>(runsRes);
+            setConversationRuns(runs);
+            setSelectedRunId(failedRunId);
+          }
+          await loadToolExecutionHistory(failedRunId, token);
+        } else if (Number.isSafeInteger(failedRunId) && failedRunId > 0) {
+          await loadToolExecutionHistory(failedRunId, token);
+        }
+        throw new Error(data.detail || "Request failed");
+      }
+      if (typeof data.run_id === "number" && typeof data.conversation_id === "number") {
+        const runsRes = await fetch("/api/conversations/" + data.conversation_id + "/agent-runs", {
+          headers: { Authorization: "Bearer " + token },
+        });
+        if (runsRes.ok) {
+          setConversationRuns(await readApiResponse<ConversationRun[]>(runsRes));
+        }
+        setSelectedRunId(data.run_id);
+        await loadToolExecutionHistory(data.run_id, token);
+      } else {
+        setToolHistory(null);
+        setToolHistoryNotice("سجل التنفيذ غير متاح لهذا التشغيل.");
+      }
+      setConversationId(data.conversation_id);
+      sessionStorage.setItem("astra_active_conversation_id", String(data.conversation_id));
+      await refreshConversations(token);
+      setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
   }
 
-  const activeAgent = agents.find(a=>a.id===selectedAgent) ?? agents[0];
   const latestAssistantMessage = [...messages].reverse().find(message=>message.role==="assistant");
 
   return <main className="shell">
     <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
-      <aside className="sidebar"><div className="side-label">CHOOSE YOUR AGENT</div>{agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}<div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div></aside>
+      <aside className="sidebar">
+        <div className="side-label">ASTRA AI TEAM</div>
+        <div className="agent-note">Your request is automatically routed to the right specialists. They collaborate when the task needs more than one skill — no manual selection required.</div>
+        <div className="conversation-panel">
+          <div className="conversation-panel-heading"><span>YOUR CHATS</span><button type="button" onClick={startNewConversation} disabled={busy || loadingConversationId !== null}>＋ New</button></div>
+          <form className="conversation-search" onSubmit={e=>{e.preventDefault();if(token)void refreshConversations(token,conversationSearch);}}>
+            <input value={conversationSearch} onChange={e=>setConversationSearch(e.target.value)} placeholder="Search chats and messages…" aria-label="Search conversations" />
+            <button type="submit" disabled={!token || savingConversation}>Search</button>
+            {conversationSearch && <button type="button" aria-label="Clear search" onClick={()=>{setConversationSearch("");if(token)void refreshConversations(token,"");}}>×</button>}
+          </form>
+          <div className="conversation-list">
+            {conversations.length === 0 ? <p className="conversation-empty">{conversationSearch.trim()?"No matching conversations.":"No conversations yet."}</p> : conversations.map(item=><div className={"conversation-row "+(conversationId===item.id?"active":"")} key={item.id}>
+              {editingConversationId===item.id ? <form className="conversation-rename" onSubmit={e=>{e.preventDefault();void saveConversationTitle(item.id);}}>
+                <input autoFocus value={editingConversationTitle} maxLength={200} onChange={e=>setEditingConversationTitle(e.target.value)} aria-label="Conversation title" />
+                <button type="submit" disabled={savingConversation || !editingConversationTitle.trim()}>Save</button>
+                <button type="button" disabled={savingConversation} onClick={()=>setEditingConversationId(null)}>×</button>
+              </form> : <>
+                <button type="button" title={item.title} disabled={busy || loadingConversationId!==null || savingConversation} aria-current={conversationId===item.id?"page":undefined} className="conversation-item" onClick={()=>openConversation(item.id)}>
+                  <span>{item.title || "New conversation"}</span>
+                  {loadingConversationId===item.id && <small>Loading…</small>}
+                </button>
+                <div className="conversation-actions">
+                  <button type="button" title="Rename conversation" aria-label={"Rename "+item.title} disabled={busy || loadingConversationId!==null || savingConversation} onClick={()=>{setEditingConversationId(item.id);setEditingConversationTitle(item.title);}}>✎</button>
+                  <button type="button" title="Delete conversation" aria-label={"Delete "+item.title} disabled={busy || loadingConversationId!==null || savingConversation} onClick={()=>void removeConversation(item.id)}>×</button>
+                </div>
+              </>}
+            </div>)}
+          </div>
+          {conversationNotice && <p className="conversation-empty" role="status">{conversationNotice}</p>}
+        </div>
+      </aside>
       <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
         <form onSubmit={authenticate} style={{display:"flex",gap:8,flexWrap:"wrap",padding:"10px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
           <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" aria-label="Email" required style={{minWidth:150,flex:"1 1 150px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
@@ -263,17 +629,29 @@ export default function Home() {
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div>{selectedAgent==="email" && latestAssistantMessage && <button type="button" onClick={()=>{setGmailBody(latestAssistantMessage.content);setGmailNotice("Latest Email agent reply copied into the message body. Add a recipient and subject, then review before sending.");}} style={{marginTop:7,padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#c9c5df",fontSize:12}}>Use latest Email agent reply</button>}</div>
-            {gmailStatus.connected
+            <div><strong>Gmail inbox</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.needs_reconnect ? "Reconnect required: grant Astra read-only Gmail access." : gmailStatus.connected ? "Read-only access: "+gmailStatus.email : "Connect Gmail to search and read your emails."}</div></div>
+            {gmailStatus.connected && !gmailStatus.needs_reconnect
               ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
-              : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":"Connect Gmail"}</button>}
+              : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":gmailStatus.needs_reconnect?"Reconnect Gmail":"Connect Gmail"}</button>}
           </div>
-          {gmailStatus.connected && <form onSubmit={sendGmail} style={{display:"grid",gap:8,marginTop:12}}>
-            <input value={gmailTo} onChange={e=>setGmailTo(e.target.value)} placeholder="Recipient email(s), comma-separated" aria-label="Email recipients" type="text" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <input value={gmailSubject} onChange={e=>setGmailSubject(e.target.value)} placeholder="Subject" aria-label="Email subject" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <textarea value={gmailBody} onChange={e=>setGmailBody(e.target.value)} placeholder="Email body" aria-label="Email body" required rows={4} style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",resize:"vertical"}} />
-            <button type="submit" disabled={gmailBusy || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()} style={{justifySelf:"start",padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Sending...":"Review & Send Email"}</button>
-          </form>}
+          {gmailStatus.connected && gmailStatus.read_only && <>
+            <form onSubmit={searchGmail} style={{display:"flex",gap:8,marginTop:12}}>
+              <input value={gmailQuery} onChange={e=>setGmailQuery(e.target.value)} aria-label="Gmail search query" placeholder="Gmail search (e.g. from:someone@example.com)" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
+              <button type="submit" disabled={gmailBusy || !gmailQuery.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Searching...":"Search"}</button>
+            </form>
+            <div style={{display:"grid",gap:7,marginTop:10}}>
+              {gmailMessages.map(message=><button key={message.id} type="button" onClick={()=>openGmailMessage(message.id)} style={{textAlign:"left",padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"#eee",cursor:"pointer"}}>
+                <strong style={{display:"block",fontSize:13}}>{message.subject || "(no subject)"}</strong>
+                <span style={{display:"block",fontSize:11,color:"#aaa6c2",marginTop:3}}>{message.from} · {message.date}</span>
+                <span style={{display:"block",fontSize:12,color:"#c9c5df",marginTop:4}}>{message.snippet}</span>
+              </button>)}
+            </div>
+            {gmailSelectedMessage && <div style={{marginTop:12,padding:12,borderRadius:9,border:"1px solid #514b68",background:"#171625"}}>
+              <strong>{gmailSelectedMessage.subject}</strong>
+              <div style={{fontSize:12,color:"#aaa6c2",margin:"6px 0"}}>From: {gmailSelectedMessage.from} · {gmailSelectedMessage.date}</div>
+              <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit",fontSize:13,color:"#eee",margin:0}}>{gmailSelectedMessage.body || gmailSelectedMessage.snippet || "No readable message body."}</pre>
+            </div>}
+          </>}
           {gmailNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{gmailNotice}</p>}
         </section>
         <section className="documents-panel">
@@ -282,10 +660,37 @@ export default function Home() {
             <span>{uploading ? "Uploading..." : "＋ Upload PDF / DOCX / TXT / CSV / XLSX"}</span>
             <input type="file" accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={uploadDocument} disabled={uploading} />
           </label>
-          <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
+          <button type="button" className="summary-control" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize my documents</button>
+          {documents.length>0 && <button type="button" className="summary-control" onClick={backfillDocumentEmbeddings} disabled={embeddingBackfillBusy}>{embeddingBackfillBusy ? "Building semantic index..." : "Build / update semantic index (64 chunks)"}</button>}
+          <form onSubmit={searchDocuments} style={{display:"flex",gap:7,marginTop:10}}>
+            <input value={documentSearch} onChange={e=>setDocumentSearch(e.target.value)} placeholder="Search inside your documents..." aria-label="Search document content" style={{minWidth:0,flex:1,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
+            <button type="submit" disabled={documentSearchBusy || documentSearch.trim().length<2} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{documentSearchBusy ? "Searching..." : "Search"}</button>
+          </form>
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
-          {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}><span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small><button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
-          <p className="document-hint">Files are private to this guest session. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
+          {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}>
+            <span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small>
+            <button type="button" onClick={()=>previewDocument(doc.id)} aria-label={"Preview "+doc.filename}>View</button>
+            <button type="button" onClick={()=>renameDocument(doc.id)} aria-label={"Rename "+doc.filename}>Rename</button>
+            <button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button>
+          </li>)}</ul>}
+          {documentSearchResults.length>0 && <div className="document-search-results" aria-live="polite">
+            <strong>Search results ({documentSearchResults.length})</strong>
+            {documentSearchResults.map(result=><article key={result.chunk_id} style={{padding:"9px 0",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong>{result.filename}</strong><button type="button" onClick={()=>previewDocument(result.document_id,documentSearch)} style={{border:0,borderRadius:6,padding:"5px 8px",background:"#29263d",color:"white"}}>Open</button></div>
+              <small>{result.file_type.toUpperCase()}{result.page_number ? " · Page "+result.page_number : ""}{result.structure?.section ? " · "+result.structure.section : ""}{result.structure?.kind === "table_row" ? " · Table row "+(result.structure.row_number ?? "") : ""}</small>
+              <p dir="auto" style={{fontSize:13,lineHeight:1.5,margin:"5px 0"}}>{result.snippet}</p>
+            </article>)}
+          </div>}
+          {documentPreview && <div className="document-preview" aria-live="polite" style={{marginTop:12,padding:12,borderRadius:10,border:"1px solid rgba(129,117,232,.35)",background:"rgba(129,117,232,.06)"}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong>{documentPreview.filename}</strong><button type="button" onClick={()=>setDocumentPreview(null)}>Close</button></div>
+            <small>{documentPreview.chunks.length} indexed sections shown · Preview only</small>
+            {documentPreview.chunks.map(chunk=><article key={chunk.id} style={{padding:"10px 0",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
+              <small>Chunk {chunk.id}{chunk.page_number ? " · Page "+chunk.page_number : ""}{chunk.structure?.section ? " · "+chunk.structure.section : ""}{chunk.structure?.kind === "table_row" ? " · Table row "+(chunk.structure.row_number ?? "") : ""}</small>
+              <p dir="auto" style={{fontSize:13,lineHeight:1.6,whiteSpace:"pre-wrap",margin:"5px 0"}}>{chunk.content}</p>
+            </article>)}
+          </div>}
+          {documentPreviewBusy && <p className="document-notice">Loading document preview...</p>}
+          <p className="document-hint">Files are private to your account. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
         </section>
         <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12,padding:"12px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
           <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
@@ -309,9 +714,22 @@ export default function Home() {
             </ul>
           </div>
         </section>
-        <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
-        <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || !input.trim()}>{busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
+        {(toolHistory || toolHistoryNotice) && <section className="tool-history" aria-live="polite">
+          <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>
+            {conversationRuns.length > 0 && <select aria-label="اختيار تشغيل سابق" value={selectedRunId ?? ""} onChange={async e=>{const runId=Number(e.target.value);if(!Number.isSafeInteger(runId)||runId<=0)return;setSelectedRunId(runId);await loadToolExecutionHistory(runId,token);}} style={{maxWidth:"58%",padding:"6px 8px",borderRadius:8,border:"1px solid #343148",background:"#171625",color:"#ddd",fontSize:11}}>
+              {conversationRuns.map(run=><option key={run.run_id} value={run.run_id}>Run #{run.run_id} · {run.agent} · {run.status}</option>)}
+            </select>}
+            {toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}
+          </div>
+          {runDocumentSources.length > 0 && <div className="run-document-sources"><strong>المستندات المستخدمة في هذا التشغيل</strong><ul>{runDocumentSources.map((source,index)=><li key={source.document_id ?? source.filename + index}><span>{source.filename}</span><small>{source.file_type.toUpperCase()} · {source.chunk_count} مقطع{source.context_chunk_count ? " · + سياق مجاور من " + source.context_chunk_count + " مقطع" : ""}{source.page_numbers.length ? " · صفحات: " + source.page_numbers.join(", ") : ""}</small>{source.retrieval_details?.length ? <details className="retrieval-explanations"><summary>ليه Astra اختارت المقاطع دي؟</summary><ol>{source.retrieval_details.map(detail=><li key={detail.chunk_id ?? String(detail.page_number)}><small>Chunk {detail.chunk_id ?? "—"}{detail.page_number ? " · صفحة " + detail.page_number : ""}{detail.structure?.section ? " · " + detail.structure.section : ""}{detail.structure?.kind === "table_row" ? " · صف " + (detail.structure.row_number ?? "") : ""}{detail.parent_chunk_ids?.length ? " · + " + detail.parent_chunk_ids.length + " مقاطع سياق" : ""} · relevance {Math.round((detail.rerank_score || 0) * 100)}%</small><p dir="auto">{detail.retrieval_reason}</p></li>)}</ol></details> : null}</li>)}</ul></div>}
+          {toolHistoryNotice ? <p className="tool-history-empty" dir="auto">{toolHistoryNotice}</p> : toolHistory?.tool_executions.length === 0 ? <p className="tool-history-empty">لم يتم تسجيل أي استدعاء أدوات في هذا التشغيل.</p> : <ol className="tool-history-list">{toolHistory?.tool_executions.map(item => <li key={item.id}>
+            <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><span className="tool-history-status">{item.status}</span></div>
+            <div className="tool-history-meta"><span>الحالة: {item.status}</span><span>{item.verified ? "تم التحقق" : "غير متحقق"}</span><span>المحاولات: {item.attempts}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
+            {Object.keys(item.details || {}).length > 0 && <div className="tool-history-details">{Object.entries(item.details).map(([key,value]) => <span key={key}>{key}: {String(value ?? "—")}</span>)}</div>}
+          </li>)}</ol>}
+        </section>}
+        <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || loadingConversationId !== null || !input.trim()}>{loadingConversationId!==null?"Loading…":busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
         </>}
         {error&&<div className="error" dir="auto">{error}</div>}
       </section>

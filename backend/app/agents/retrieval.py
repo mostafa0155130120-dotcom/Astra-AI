@@ -80,69 +80,220 @@ def _jaccard(left: set[str], right: set[str]) -> float:
     return len(left & right) / len(union) if union else 0.0
 
 
+def _cosine_dense(left, right) -> float | None:
+    if not isinstance(left, (list, tuple)) or not isinstance(right, (list, tuple)):
+        return None
+    if not left or len(left) != len(right):
+        return None
+    try:
+        a = [float(value) for value in left]
+        b = [float(value) for value in right]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(value) for value in a + b):
+        return None
+    norm_a = math.sqrt(sum(value * value for value in a))
+    norm_b = math.sqrt(sum(value * value for value in b))
+    if norm_a <= 0 or norm_b <= 0:
+        return None
+    return max(0.0, min(1.0, sum(x * y for x, y in zip(a, b)) / (norm_a * norm_b)))
+
+
+
+def expand_parent_context(
+    chunks: list[dict],
+    selected: list[dict],
+    window: int = 2,
+    max_context_chars: int = 2600,
+) -> list[dict]:
+    """Attach nearby same-section chunks to each retrieved child without changing its evidence."""
+    if not chunks or not selected or window <= 0:
+        return [dict(item) for item in selected]
+
+    positions = {
+        (item.get("document_id"), item.get("chunk_id")): index
+        for index, item in enumerate(chunks)
+        if item.get("chunk_id") is not None
+    }
+    expanded = []
+    for hit in selected:
+        position = positions.get((hit.get("document_id"), hit.get("chunk_id")))
+        if position is None:
+            expanded.append(dict(hit))
+            continue
+
+        section = (hit.get("structure") or {}).get("section")
+        kind = (hit.get("structure") or {}).get("kind")
+        page = hit.get("page_number")
+        parent_parts = []
+        parent_ids = []
+        parent_pages = []
+        used_chars = 0
+
+        for distance in range(1, window + 1):
+            for candidate_index in (position - distance, position + distance):
+                if candidate_index < 0 or candidate_index >= len(chunks):
+                    continue
+                candidate = chunks[candidate_index]
+                candidate_structure = candidate.get("structure") or {}
+                if candidate.get("document_id") != hit.get("document_id"):
+                    continue
+                if candidate_structure.get("section") != section:
+                    continue
+                if candidate_structure.get("kind") != kind:
+                    continue
+                if section is None and candidate.get("page_number") != page:
+                    continue
+                content = " ".join(str(candidate.get("content", "")).split())
+                if not content or candidate.get("chunk_id") in parent_ids:
+                    continue
+                remaining = max_context_chars - used_chars
+                if remaining <= 0:
+                    break
+                content = content[:remaining]
+                parent_parts.append({
+                    "chunk_id": candidate.get("chunk_id"),
+                    "page_number": candidate.get("page_number"),
+                    "content": content,
+                })
+                parent_ids.append(candidate.get("chunk_id"))
+                if isinstance(candidate.get("page_number"), int):
+                    parent_pages.append(candidate["page_number"])
+                used_chars += len(content)
+            if used_chars >= max_context_chars:
+                break
+
+        # Keep neighboring passages in document order, not distance-search order.
+        parent_parts.sort(key=lambda item: positions.get((hit.get("document_id"), item["chunk_id"]), position))
+        expanded.append({
+            **hit,
+            "parent_context": parent_parts,
+            "parent_chunk_ids": parent_ids,
+            "parent_page_numbers": sorted(set(parent_pages)),
+        })
+    return expanded
+
+
 def rank_document_chunks(
     chunks: list[dict],
     query: str,
     limit: int = 6,
     include_all: bool = False,
+    query_embedding: list[float] | None = None,
+    embedding_model: str | None = None,
 ) -> list[dict]:
-    """Hybrid lexical retrieval: BM25 + TF-IDF cosine, RRF fusion, and MMR diversity."""
+    """Fuse dense and lexical retrieval, then explain reranking and apply MMR diversity."""
     if not chunks or limit <= 0:
         return []
     if include_all:
-        return chunks[:limit]
+        return [{key: value for key, value in item.items() if key not in {"embedding", "embedding_model"}} for item in chunks[:limit]]
 
     query_terms = tokenize(query)
-    if not query_terms:
+    if not query_terms and query_embedding is None:
         return []
 
     tokenized = [tokenize(item.get("content", "")) for item in chunks]
-    bm25 = _bm25_scores(tokenized, query_terms)
-    vectors = _tfidf_vectors(tokenized)
+    bm25 = _bm25_scores(tokenized, query_terms) if query_terms else [0.0] * len(chunks)
+    vectors = _tfidf_vectors(tokenized) if query_terms else [{} for _ in chunks]
     query_counts = Counter(query_terms)
     query_vector = {term: float(count) for term, count in query_counts.items()}
     query_norm = math.sqrt(sum(value * value for value in query_vector.values())) or 1.0
     query_vector = {term: value / query_norm for term, value in query_vector.items()}
-    dense_scores = [_cosine_sparse(query_vector, vector) for vector in vectors]
+    cosine_scores = [_cosine_sparse(query_vector, vector) for vector in vectors]
+
+    dense_scores = []
+    for item in chunks:
+        stored = item.get("embedding")
+        stored_model = item.get("embedding_model")
+        if embedding_model and stored_model != embedding_model:
+            dense_scores.append(None)
+        else:
+            dense_scores.append(_cosine_dense(query_embedding, stored) if query_embedding is not None else None)
+    has_dense = any(score is not None for score in dense_scores)
 
     bm25_order = sorted(range(len(chunks)), key=lambda i: (-bm25[i], i))
-    cosine_order = sorted(range(len(chunks)), key=lambda i: (-dense_scores[i], i))
+    cosine_order = sorted(range(len(chunks)), key=lambda i: (-cosine_scores[i], i))
+    dense_order = sorted(
+        (i for i, score in enumerate(dense_scores) if score is not None and score > 0),
+        key=lambda i: (-dense_scores[i], i),
+    )
     bm25_rank = {index: rank + 1 for rank, index in enumerate(bm25_order) if bm25[index] > 0}
-    cosine_rank = {index: rank + 1 for rank, index in enumerate(cosine_order) if dense_scores[index] > 0}
-
-    fused = []
+    cosine_rank = {index: rank + 1 for rank, index in enumerate(cosine_order) if cosine_scores[index] > 0}
+    dense_rank = {index: rank + 1 for rank, index in enumerate(dense_order)}
     query_text = " ".join((query or "").lower().split())
+    max_bm25 = max(bm25, default=0.0) or 1.0
+    candidates = []
     for index, item in enumerate(chunks):
-        score = (1 / (60 + bm25_rank[index]) if index in bm25_rank else 0.0)
-        score += (1 / (60 + cosine_rank[index]) if index in cosine_rank else 0.0)
-        content = " ".join((item.get("content", "") or "").lower().split())
-        if query_text and len(query_text) > 3 and query_text in content:
-            score += 0.01
-        if score > 0:
-            fused.append((score, index, item))
+        rrf_score = (1 / (60 + bm25_rank[index]) if index in bm25_rank else 0.0)
+        rrf_score += (1 / (60 + cosine_rank[index]) if index in cosine_rank else 0.0)
+        rrf_score += (1 / (60 + dense_rank[index]) if index in dense_rank else 0.0)
+        if rrf_score <= 0:
+            continue
 
-    # Maximal Marginal Relevance discourages returning near-duplicate chunks.
+        content = " ".join((item.get("content", "") or "").lower().split())
+        present_terms = set(query_terms) & set(tokenized[index])
+        coverage = len(present_terms) / max(len(set(query_terms)), 1) if query_terms else 0.0
+        phrase_match = bool(query_text and len(query_text) > 3 and query_text in content)
+        bm25_normalized = bm25[index] / max_bm25
+        cosine_normalized = max(0.0, min(1.0, cosine_scores[index]))
+        dense_normalized = dense_scores[index] or 0.0
+        if has_dense:
+            rerank_score = (
+                0.20 * bm25_normalized
+                + 0.15 * cosine_normalized
+                + 0.35 * dense_normalized
+                + 0.20 * coverage
+                + 0.10 * float(phrase_match)
+            )
+            method = "dense_hybrid_gemini_bm25_tfidf_rrf_rerank_mmr"
+            explanation = "Gemini dense similarity, BM25, TF-IDF, and query coverage"
+        else:
+            rerank_score = (
+                0.30 * bm25_normalized
+                + 0.25 * cosine_normalized
+                + 0.30 * coverage
+                + 0.15 * float(phrase_match)
+            )
+            method = "hybrid_bm25_tfidf_rrf_rerank_mmr"
+            explanation = "BM25, TF-IDF, and query coverage"
+
+        candidates.append({
+            **{key: value for key, value in item.items() if key not in {"embedding", "embedding_model"}},
+            "_source_index": index,
+            "retrieval_score": round(rrf_score, 6),
+            "rerank_score": round(rerank_score, 6),
+            "retrieval_method": method,
+            "score_components": {
+                "bm25": round(bm25_normalized, 4),
+                "tfidf_cosine": round(cosine_normalized, 4),
+                "dense_cosine": round(dense_normalized, 4),
+                "query_term_coverage": round(coverage, 4),
+                "exact_phrase_match": phrase_match,
+            },
+            "retrieval_reason": (
+                f"Matched {len(present_terms)} of {len(set(query_terms))} query terms"
+                + ("; exact phrase found" if phrase_match else "")
+                + ("; dense semantic similarity contributed" if has_dense and dense_scores[index] is not None else "")
+                + f"; reranked using {explanation}."
+            ),
+        })
+
     selected = []
-    remaining = fused[:]
+    remaining = candidates[:]
     while remaining and len(selected) < limit:
         best_position = 0
         best_value = float("-inf")
-        for position, (relevance, index, item) in enumerate(remaining):
+        for position, candidate in enumerate(remaining):
+            index = candidate["_source_index"]
             redundancy = max(
                 (_jaccard(set(tokenized[index]), set(tokenized[chosen_index])) for _, chosen_index, _ in selected),
                 default=0.0,
             )
-            value = 0.82 * relevance - 0.18 * redundancy
+            value = 0.82 * candidate["rerank_score"] - 0.18 * redundancy
             if value > best_value:
                 best_value = value
                 best_position = position
-        selected.append(remaining.pop(best_position))
+        candidate = remaining.pop(best_position)
+        selected.append((candidate["rerank_score"], candidate["_source_index"], candidate))
 
-    return [
-        {
-            **item,
-            "retrieval_score": round(score, 6),
-            "retrieval_method": "hybrid_bm25_tfidf_rrf_mmr",
-        }
-        for score, _, item in selected
-    ]
+    return [{key: value for key, value in item.items() if key != "_source_index"} for _, _, item in selected]

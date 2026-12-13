@@ -18,8 +18,11 @@ class Settings(BaseSettings):
     google_oauth_client_secret: str | None = None
     google_oauth_redirect_uri: str | None = None
     integration_encryption_key: str | None = None
+    gmail_send_enabled: bool = False
     frontend_url: str = "http://localhost:3000"
     gemini_model: str = "gemini-3.5-flash-lite"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
     cors_origins: str = "http://localhost:3000"
 
     @property
