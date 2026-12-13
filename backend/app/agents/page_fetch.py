@@ -26,25 +26,27 @@ class _PageTextParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts = []
         self.title_parts = []
-        self._blocked_depth = 0
+        self._blocked_stack = []
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
         if tag in _BLOCKED_TAGS:
-            self._blocked_depth += 1
+            self._blocked_stack.append(tag)
         if tag == "title":
             self._in_title = True
 
     def handle_endtag(self, tag):
-        if tag in _BLOCKED_TAGS and self._blocked_depth:
-            self._blocked_depth -= 1
+        # Only a matching closing tag may end a blocked region. Malformed
+        # markup therefore errs on the side of suppressing more content.
+        if tag in _BLOCKED_TAGS and self._blocked_stack and self._blocked_stack[-1] == tag:
+            self._blocked_stack.pop()
         if tag == "title":
             self._in_title = False
         if tag in {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "section"}:
             self.parts.append("\n")
 
     def handle_data(self, data):
-        if self._blocked_depth:
+        if self._blocked_stack:
             return
         value = data.strip()
         if not value:
