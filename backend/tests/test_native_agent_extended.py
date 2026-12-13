@@ -18,15 +18,19 @@ class FakeDb:
         self.item = item
         self.deleted = None
         self.commits = 0
+        self.flushes = 0
 
     async def scalar(self, statement):
-        return self.item
+        return None if self.deleted is not None else self.item
 
     async def delete(self, item):
         self.deleted = item
 
     async def commit(self):
         self.commits += 1
+
+    async def flush(self):
+        self.flushes += 1
 
 
 @pytest.mark.asyncio
@@ -35,7 +39,8 @@ async def test_task_agent_deletes_task_by_id():
     db = FakeDb(item=task)
     response = await execute_native_agent("task", "delete task 12", 5, db)
     assert db.deleted is task
-    assert db.commits == 1
+    assert db.commits == 0
+    assert db.flushes == 1
     assert "deleted" in response.lower()
 
 
