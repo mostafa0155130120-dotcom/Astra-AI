@@ -23,8 +23,26 @@ def _clean_command(message: str, patterns: list[str]) -> str:
     return value.strip(" \t\n:：-،,.")
 
 
-async def execute_native_agent(agent: str, message: str, user_id: int, db: AsyncSession) -> str | None:
-    """Execute database-backed Task and Memory actions in the authenticated user's workspace."""
+async def execute_native_agent(
+    agent: str,
+    message: str,
+    user_id: int,
+    db: AsyncSession,
+    trace: list[dict] | None = None,
+) -> str | None:
+    """Execute database-backed Task and Memory actions in the authenticated user's workspace.
+
+    Mutations are flushed and verified here, but committed by the enclosing chat transaction.
+    """
+    def record(tool: str, operation: str, status: str, verified: bool = False) -> None:
+        if trace is not None:
+            trace.append({
+                "tool": tool,
+                "operation": operation,
+                "status": status,
+                "verified": verified,
+                "attempts": 1,
+            })
     text = message.strip()
     lowered = text.lower()
 
@@ -49,9 +67,15 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             task_id = int(complete.group(1))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
             if task is None:
+                record("task.complete", "update", "not_found", True)
                 return _localized(text, f"مش لاقي مهمة بالرقم #{task_id} في مساحة العمل دي.", f"I could not find task #{task_id} in this workspace.")
             task.status = "completed"
-            await db.commit()
+            await db.flush()
+            await db.refresh(task)
+            verified = task.status == "completed"
+            record("task.complete", "update", "completed" if verified else "failed", verified)
+            if not verified:
+                raise RuntimeError("Task completion could not be verified after flush.")
             return _localized(text, f"تم إنجاز المهمة #{task.id}: {task.description}", f"Task #{task.id} completed: {task.description}")
 
         delete_match = re.search(r"(?:delete|remove|cancel)\s+task\s+#?\s*(\d+)|(?:احذف|امسح|الغِ|الغي)\s+(?:المهمة|مهمة)\s*#?\s*(\d+)", lowered)
@@ -59,9 +83,15 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             task_id = int(delete_match.group(1) or delete_match.group(2))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
             if task is None:
+                record("task.delete", "delete", "not_found", True)
                 return _localized(text, f"مش لاقي مهمة بالرقم #{task_id} في مساحة العمل دي.", f"I could not find task #{task_id} in this workspace.")
             await db.delete(task)
-            await db.commit()
+            await db.flush()
+            remaining = await db.scalar(select(Task.id).where(Task.id == task_id, Task.user_id == user_id))
+            verified = remaining is None
+            record("task.delete", "delete", "completed" if verified else "failed", verified)
+            if not verified:
+                raise RuntimeError("Task deletion could not be verified after flush.")
             return _localized(text, f"تم حذف المهمة #{task_id}.", f"Task #{task_id} was deleted.")
 
         is_create = any(k in lowered for k in ["add task", "create task", "new task", "ضيف مهمة", "اضف مهمة", "أضف مهمة", "اعمل مهمة", "سجل مهمة", "عايز اعمل تاسك"])
@@ -72,6 +102,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
                 r"^عايز\s+اعمل\s+(?:مهمة|تاسك)\s*",
             ])
             if not description:
+                record("task.create", "create", "needs_input", True)
                 return _localized(text, "اكتب وصف المهمة بعد «ضيف مهمة».", "Please add a description after “add task”.")
             priority_match = re.search(r"(?:priority|أولوية|اولوية)\s*([1-5])", description, re.IGNORECASE)
             priority = int(priority_match.group(1)) if priority_match else 3
@@ -79,8 +110,12 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
                 description = (description[:priority_match.start()] + description[priority_match.end():]).strip(" ,؛")
             task = Task(user_id=user_id, description=description, priority=priority)
             db.add(task)
-            await db.commit()
+            await db.flush()
             await db.refresh(task)
+            verified = task.id is not None and task.user_id == user_id and task.description == description
+            record("task.create", "create", "completed" if verified else "failed", verified)
+            if not verified:
+                raise RuntimeError("Task creation could not be verified after flush.")
             return _localized(text, f"اتضافت المهمة بنجاح. رقمها #{task.id}: {task.description} (الأولوية {priority}/5)", f"Task created. ID #{task.id}: {task.description} (priority {priority}/5)")
 
         # Non-CRUD requests (especially planning) should reach the Task LLM agent.
@@ -100,9 +135,15 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             memory_id = int(delete_match.group(1) or delete_match.group(2))
             item = await db.scalar(select(Memory).where(Memory.id == memory_id, Memory.user_id == user_id))
             if item is None:
+                record("memory.delete", "delete", "not_found", True)
                 return _localized(text, f"مش لاقي معلومة محفوظة بالرقم #{memory_id}.", f"I could not find saved memory #{memory_id}.")
             await db.delete(item)
-            await db.commit()
+            await db.flush()
+            remaining = await db.scalar(select(Memory.id).where(Memory.id == memory_id, Memory.user_id == user_id))
+            verified = remaining is None
+            record("memory.delete", "delete", "completed" if verified else "failed", verified)
+            if not verified:
+                raise RuntimeError("Memory deletion could not be verified after flush.")
             return _localized(text, f"تم حذف المعلومة #{memory_id} من ذاكرة مساحة العمل.", f"Memory #{memory_id} was deleted from this workspace.")
 
         is_save = any(k in lowered for k in ["remember that", "remember:", "save memory", "store this", "افتكر ان", "افتكر إن", "احفظ ان", "احفظ إن", "خزن ان", "خزن إن", "سجل عندك"])
@@ -117,8 +158,12 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
                 return _localized(text, "اكتب المعلومة اللي عايزني أحفظها.", "Please provide the information you want me to remember.")
             item = Memory(user_id=user_id, category="general", content=content)
             db.add(item)
-            await db.commit()
+            await db.flush()
             await db.refresh(item)
+            verified = item.id is not None and item.user_id == user_id and item.content == content
+            record("memory.create", "create", "completed" if verified else "failed", verified)
+            if not verified:
+                raise RuntimeError("Memory creation could not be verified after flush.")
             return _localized(text, f"حفظت المعلومة في مساحة العمل برقم #{item.id}.", f"Saved this memory in your workspace as #{item.id}.")
 
         terms = [word for word in re.findall(r"[\w\u0600-\u06FF]+", text) if len(word) > 2]
