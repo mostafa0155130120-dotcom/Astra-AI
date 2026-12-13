@@ -73,7 +73,12 @@ def chunk_table_rows(rows: list[list], table_name: str = "Table") -> list[dict]:
     normalized = [row for row in normalized if any(value for value in row)]
     if not normalized:
         return []
-    headers = [value or f"Column {index + 1}" for index, value in enumerate(normalized[0])]
+    column_count = max(len(row) for row in normalized)
+    headers = [
+        (normalized[0][index] if index < len(normalized[0]) else "") or f"Column {index + 1}"
+        for index in range(column_count)
+    ]
+    headers = [value[:120] for value in headers]
     chunks = []
     for row_number, row in enumerate(normalized[1:], start=2):
         pairs = [
