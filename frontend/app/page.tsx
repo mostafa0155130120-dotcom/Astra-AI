@@ -260,8 +260,17 @@ export default function Home() {
   }
 
   async function removeDocument(id: number) {
-    const res = await fetch("/api/documents/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
-    if (res.ok) setDocuments(items=>items.filter(item=>item.id!==id));
+    const document = documents.find(item => item.id === id);
+    if (!document || !token || !window.confirm("Delete " + document.filename + " and its indexed chunks? Past run source records will remain as metadata.")) return;
+    try {
+      const res = await fetch("/api/documents/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+      const data = await readApiResponse(res);
+      if (!res.ok) throw new Error(data.detail || "Could not delete document");
+      setDocuments(items=>items.filter(item=>item.id!==id));
+      setDocumentNotice("تم حذف المستند وفهرسته من مساحة العمل. سجل المصادر السابق محفوظ.");
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر حذف المستند.");
+    }
   }
 
   async function addTask(e: FormEvent) {
