@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     google_oauth_redirect_uri: str | None = None
     integration_encryption_key: str | None = None
     gmail_send_enabled: bool = False
+    browserbase_enabled: bool = False
+    browserbase_api_key: str | None = None
+    browserbase_project_id: str | None = None
     frontend_url: str = "http://localhost:3000"
     gemini_model: str = "gemini-3.5-flash-lite"
     embedding_model: str = "gemini-embedding-001"
