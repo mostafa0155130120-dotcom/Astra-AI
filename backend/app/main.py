@@ -187,14 +187,44 @@ async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db
             detail="Gmail delivery could not be confirmed. Check the Sent folder before preparing or sending another copy.",
         ) from exc
 
+    # A successful HTTP response alone is not proof of delivery. Require the
+    # provider's explicit sent flag and a stable message ID before reporting success.
+    if (
+        not isinstance(result, dict)
+        or result.get("sent") is not True
+        or not result.get("message_id")
+    ):
+        approval.action = "gmail.send.outcome_unknown"
+        approval.payload = {**approval.payload, "delivery": {
+            "message_id": result.get("message_id") if isinstance(result, dict) else None,
+            "thread_id": result.get("thread_id") if isinstance(result, dict) else None,
+            "account": result.get("account") if isinstance(result, dict) else None,
+            "provider_sent_flag": result.get("sent") if isinstance(result, dict) else None,
+        }}
+        await db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail="Gmail did not return verifiable delivery confirmation. Check the Sent folder before trying again.",
+        )
+
     approval.action = "gmail.send.sent"
     approval.payload = {**approval.payload, "delivery": {
-        "message_id": result.get("message_id"),
+        "message_id": result["message_id"],
         "thread_id": result.get("thread_id"),
         "account": result.get("account"),
     }}
     await db.commit()
-    return {"approval_id": approval.id, "status": "sent", "verified": bool(result.get("sent")), **result}
+    return {
+        "approval_id": approval.id,
+        "status": "sent",
+        "verified": True,
+        "verification": {
+            "provider_sent": True,
+            "message_id_present": True,
+            "approval_consumed": approval.approved is True,
+        },
+        **result,
+    }
 
 
 @app.post("/integrations/gmail/approvals/{approval_id}/reject")
