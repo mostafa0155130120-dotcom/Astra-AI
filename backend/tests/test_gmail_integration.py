@@ -292,3 +292,30 @@ async def test_gmail_send_approval_is_disabled_by_default_in_read_only_phase():
     assert error.value.status_code == 403
     assert "read-only" in error.value.detail
     assert db.added is None
+
+
+
+@pytest.mark.asyncio
+async def test_gmail_access_refuses_connections_without_readonly_scope(monkeypatch):
+    from app.integrations.gmail import _get_gmail_access_token, GMAIL_READ_SCOPE
+
+    connection = SimpleNamespace(scopes="openid email https://www.googleapis.com/auth/gmail.send")
+    with pytest.raises(HTTPException) as error:
+        await _get_gmail_access_token(connection)
+    assert error.value.status_code == 409
+    assert GMAIL_READ_SCOPE in error.value.detail or "read-only" in error.value.detail
+
+
+@pytest.mark.asyncio
+async def test_gmail_search_endpoint_uses_authenticated_user_and_bounded_limit(monkeypatch):
+    from app import main as main_module
+
+    calls = []
+    async def fake_search(user_id, query, db, max_results):
+        calls.append((user_id, query, max_results))
+        return {"account": "owner@example.com", "query": query, "messages": [], "result_count": 0}
+
+    monkeypatch.setattr(main_module, "search_gmail_messages", fake_search)
+    result = await main_module.gmail_search(q="from:alerts@example.com", limit=99, db=object(), user=SimpleNamespace(id=77))
+    assert result["account"] == "owner@example.com"
+    assert calls == [(77, "from:alerts@example.com", 99)]
