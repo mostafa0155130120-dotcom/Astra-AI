@@ -80,3 +80,9 @@ Read docs/implementation-status.md, docs/architecture.md, and docs/production-re
 - Supports bounded top-N selection (1–50 rows) ranked by an explicitly named numeric column, with filters applied before ranking.
 - English and Arabic ranking cues are supported. The ranking column is parsed separately from filter columns; if the ranking column is missing or non-numeric, Astra returns a clear limitation instead of guessing.
 - Filters are applied to complete source rows, preserving row alignment. The existing authenticated-user document scope and 5,000-row per-dataset bound remain in force.
+
+
+### Extended table comparisons
+- Ranking supports both top-N and bottom-N requests in English and Arabic, with a named numeric ranking column and explicit ascending/descending behavior.
+- Grouped aggregates can compare up to three explicitly named categorical dimensions (for example, average score by city and region); explicit filters are applied before grouping.
+- Missing ranking values are kept after valid numeric values in either sort direction, and output remains bounded to 50 ranked rows or 30 group combinations.
