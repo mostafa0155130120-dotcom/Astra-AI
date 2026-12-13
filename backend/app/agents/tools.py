@@ -83,11 +83,8 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             await db.refresh(task)
             return _localized(text, f"اتضافت المهمة بنجاح. رقمها #{task.id}: {task.description} (الأولوية {priority}/5)", f"Task created. ID #{task.id}: {task.description} (priority {priority}/5)")
 
-        return _localized(
-            text,
-            "أقدر أضيف مهمة، أعرض المهام، أعرض المعلقة أو المكتملة، أنجز مهمة برقمها، أو أحذف مهمة برقمها.",
-            "I can add tasks, list all/pending/completed tasks, complete a task by ID, or delete a task by ID.",
-        )
+        # Non-CRUD requests (especially planning) should reach the Task LLM agent.
+        return None
 
     if agent == "memory":
         if (("memori" in lowered or "memory" in lowered) and any(k in lowered for k in ["list", "show", "display", "all", "saved"])) or any(k in lowered for k in ["what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
