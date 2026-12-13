@@ -4,9 +4,9 @@ This document distinguishes implemented capabilities from integrations that stil
 
 ## Implemented in the advanced agents branch
 
-- **Document retrieval:** hybrid lexical ranking using BM25 and TF-IDF cosine similarity, reciprocal-rank fusion, and maximal marginal relevance to reduce near-duplicate excerpts. This is a sparse lexical hybrid retriever, not a neural dense-vector database.
+- **Document retrieval:** hybrid lexical ranking using BM25 and TF-IDF cosine similarity, reciprocal-rank fusion, and maximal marginal relevance to reduce near-duplicate excerpts. Short follow-up questions are expanded with recent user turns from the same conversation. This remains a sparse lexical hybrid retriever, not a neural dense-vector database.
 - **Knowledge safety:** retrieval remains scoped to the authenticated user's documents; document text is treated as untrusted input and citations must use supplied filenames/page labels.
-- **Data analysis:** deterministic CSV and XLSX profiling, including missing values, duplicate rows, descriptive statistics, categorical frequencies, and pairwise Pearson correlation where valid.
+- **Data analysis:** deterministic CSV and multi-worksheet XLSX profiling, including missing values, duplicate rows, descriptive statistics, categorical frequencies, and pairwise Pearson correlation where valid.
 - **Coding:** non-executing Python AST inspection. It never runs arbitrary submitted code.
 - **Browser:** bounded, read-only public-page fetch with public-IP validation. It does not log in, click, submit forms, or execute JavaScript.
 - **Task and Memory:** workspace-scoped database actions; no cross-user access.
