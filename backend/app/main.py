@@ -797,6 +797,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         query_embedding=query_embedding,
         embedding_model=settings.embedding_model,
     )
+    if not summary_request:
+        selected = expand_parent_context(chunks, selected, window=2, max_context_chars=2600)
     if run_id is not None and selected:
         grouped_uses = {}
         for item in selected:
@@ -813,6 +815,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             entry["chunk_ids"].add(item.get("chunk_id"))
             if isinstance(item.get("page_number"), int):
                 entry["pages"].add(item["page_number"])
+            entry["pages"].update(item.get("parent_page_numbers", []))
             has_explanation = any(
                 key in item for key in ("retrieval_reason", "retrieval_method", "rerank_score")
             )
@@ -820,6 +823,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
                 entry["retrieval_details"].append({
                     "chunk_id": item.get("chunk_id"),
                     "page_number": item.get("page_number"),
+                    "parent_chunk_ids": item.get("parent_chunk_ids", []),
+                    "parent_page_numbers": item.get("parent_page_numbers", []),
                     "structure": item.get("structure", {}),
                     "retrieval_score": item.get("retrieval_score", 0.0),
                     "rerank_score": item.get("rerank_score", 0.0),
@@ -847,11 +852,14 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": item["file_type"],
             "page_numbers": set(),
             "chunk_ids": set(),
+            "context_chunk_ids": set(),
             "retrieval_details": [],
         })
         if item["page_number"] is not None:
             source["page_numbers"].add(item["page_number"])
+        source["page_numbers"].update(item.get("parent_page_numbers", []))
         source["chunk_ids"].add(item["chunk_id"])
+        source["context_chunk_ids"].update(item.get("parent_chunk_ids", []))
         has_explanation = any(
             key in item for key in ("retrieval_reason", "retrieval_method", "rerank_score")
         )
@@ -859,6 +867,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             source["retrieval_details"].append({
                 "chunk_id": item.get("chunk_id"),
                 "page_number": item.get("page_number"),
+                "parent_chunk_ids": item.get("parent_chunk_ids", []),
+                "parent_page_numbers": item.get("parent_page_numbers", []),
                 "structure": item.get("structure", {}),
                 "retrieval_score": item.get("retrieval_score", 0.0),
                 "rerank_score": item.get("rerank_score", 0.0),
@@ -884,7 +894,15 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         if item["page_number"]:
             source += f", page {item['page_number']}"
         source += "]"
-        excerpts.append(f"{source}\n{content}")
+        parent_context = item.get("parent_context") or []
+        if parent_context:
+            parent_text = "\n".join(
+                f"[Related context · chunk {part.get('chunk_id')} · page {part.get('page_number') or 'n/a'}]\n{part['content']}"
+                for part in parent_context
+            )
+            excerpts.append(f"{source}\n[Matched passage]\n{content}\n[Parent context]\n{parent_text}")
+        else:
+            excerpts.append(f"{source}\n{content}")
     sources = []
     for item in source_map.values():
         source = {
@@ -896,6 +914,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         }
         if item["retrieval_details"]:
             source["retrieval_details"] = item["retrieval_details"]
+        source["context_chunk_count"] = len(item["context_chunk_ids"])
         sources.append(source)
     return "\n\n".join(excerpts), sources
 
