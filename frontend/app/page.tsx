@@ -574,10 +574,6 @@ export default function Home() {
         setToolHistory(null);
         setToolHistoryNotice("سجل التنفيذ غير متاح لهذا التشغيل.");
       }
-      if (data.email_approval?.status === "pending") {
-        setGmailApproval(data.email_approval);
-        setGmailNotice("Astra prepared an email approval. Review the exact message in the Gmail panel before sending.");
-      }
       setConversationId(data.conversation_id);
       sessionStorage.setItem("astra_active_conversation_id", String(data.conversation_id));
       await refreshConversations(token);
