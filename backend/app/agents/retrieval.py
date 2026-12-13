@@ -20,52 +20,114 @@ def tokenize(text: str) -> list[str]:
     ]
 
 
+def _bm25_scores(tokenized: list[list[str]], query_terms: list[str]) -> list[float]:
+    total = len(tokenized)
+    document_frequency = Counter(term for terms in tokenized for term in set(terms))
+    scores = []
+    average_length = sum(map(len, tokenized)) / max(total, 1)
+    for terms in tokenized:
+        frequencies = Counter(terms)
+        length_norm = 1.2 * (1 - 0.75 + 0.75 * len(terms) / max(average_length, 1))
+        score = 0.0
+        for term in set(query_terms):
+            frequency = frequencies.get(term, 0)
+            if frequency:
+                df = document_frequency[term]
+                inverse_frequency = math.log(1 + (total - df + 0.5) / (df + 0.5))
+                score += inverse_frequency * (frequency * 2.2 / (frequency + length_norm))
+        scores.append(score)
+    return scores
+
+
+def _tfidf_vectors(tokenized: list[list[str]]) -> list[dict[str, float]]:
+    total = len(tokenized)
+    document_frequency = Counter(term for terms in tokenized for term in set(terms))
+    vectors = []
+    for terms in tokenized:
+        counts = Counter(terms)
+        vector = {
+            term: (1 + math.log(count)) * (math.log((total + 1) / (document_frequency[term] + 1)) + 1)
+            for term, count in counts.items()
+        }
+        norm = math.sqrt(sum(value * value for value in vector.values())) or 1.0
+        vectors.append({term: value / norm for term, value in vector.items()})
+    return vectors
+
+
+def _cosine_sparse(left: dict[str, float], right: dict[str, float]) -> float:
+    if len(left) > len(right):
+        left, right = right, left
+    return sum(value * right.get(term, 0.0) for term, value in left.items())
+
+
+def _jaccard(left: set[str], right: set[str]) -> float:
+    union = left | right
+    return len(left & right) / len(union) if union else 0.0
+
+
 def rank_document_chunks(
     chunks: list[dict],
     query: str,
     limit: int = 6,
     include_all: bool = False,
 ) -> list[dict]:
-    """Rank user-owned chunks with a small BM25-style lexical scorer."""
+    """Hybrid lexical retrieval: BM25 + TF-IDF cosine, RRF fusion, and MMR diversity."""
     if not chunks or limit <= 0:
         return []
-
     if include_all:
         return chunks[:limit]
 
-    query_terms = set(tokenize(query))
+    query_terms = tokenize(query)
     if not query_terms:
         return []
 
     tokenized = [tokenize(item.get("content", "")) for item in chunks]
-    document_frequency = Counter(
-        term for terms in tokenized for term in set(terms)
-    )
-    total_documents = len(chunks)
-    ranked = []
+    bm25 = _bm25_scores(tokenized, query_terms)
+    vectors = _tfidf_vectors(tokenized)
+    query_counts = Counter(query_terms)
+    query_vector = {term: float(count) for term, count in query_counts.items()}
+    query_norm = math.sqrt(sum(value * value for value in query_vector.values())) or 1.0
+    query_vector = {term: value / query_norm for term, value in query_vector.items()}
+    dense_scores = [_cosine_sparse(query_vector, vector) for vector in vectors]
 
-    for index, (item, terms) in enumerate(zip(chunks, tokenized)):
-        frequencies = Counter(terms)
-        score = 0.0
-        for term in query_terms:
-            frequency = frequencies.get(term, 0)
-            if not frequency:
-                continue
-            df = document_frequency[term]
-            inverse_frequency = math.log(
-                1 + (total_documents - df + 0.5) / (df + 0.5)
-            )
-            score += inverse_frequency * (
-                frequency * 2.2 / (frequency + 1.2)
-            )
-        content = item.get("content", "").lower()
-        if query.strip().lower() in content and len(query.strip()) > 3:
-            score += 2.0
+    bm25_order = sorted(range(len(chunks)), key=lambda i: (-bm25[i], i))
+    cosine_order = sorted(range(len(chunks)), key=lambda i: (-dense_scores[i], i))
+    bm25_rank = {index: rank + 1 for rank, index in enumerate(bm25_order) if bm25[index] > 0}
+    cosine_rank = {index: rank + 1 for rank, index in enumerate(cosine_order) if dense_scores[index] > 0}
+
+    fused = []
+    query_text = " ".join((query or "").lower().split())
+    for index, item in enumerate(chunks):
+        score = (1 / (60 + bm25_rank[index]) if index in bm25_rank else 0.0)
+        score += (1 / (60 + cosine_rank[index]) if index in cosine_rank else 0.0)
+        content = " ".join((item.get("content", "") or "").lower().split())
+        if query_text and len(query_text) > 3 and query_text in content:
+            score += 0.01
         if score > 0:
-            ranked.append((score, index, item))
+            fused.append((score, index, item))
 
-    ranked.sort(key=lambda result: (-result[0], result[1]))
+    # Maximal Marginal Relevance discourages returning near-duplicate chunks.
+    selected = []
+    remaining = fused[:]
+    while remaining and len(selected) < limit:
+        best_position = 0
+        best_value = float("-inf")
+        for position, (relevance, index, item) in enumerate(remaining):
+            redundancy = max(
+                (_jaccard(set(tokenized[index]), set(tokenized[chosen_index])) for _, chosen_index, _ in selected),
+                default=0.0,
+            )
+            value = 0.82 * relevance - 0.18 * redundancy
+            if value > best_value:
+                best_value = value
+                best_position = position
+        selected.append(remaining.pop(best_position))
+
     return [
-        {**item, "retrieval_score": round(score, 4)}
-        for score, _, item in ranked[:limit]
+        {
+            **item,
+            "retrieval_score": round(score, 6),
+            "retrieval_method": "hybrid_bm25_tfidf_rrf_mmr",
+        }
+        for score, _, item in selected
     ]
