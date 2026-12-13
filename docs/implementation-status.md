@@ -4,7 +4,7 @@ Astra is an eight-specialist assistant built on a shared LangGraph supervisor an
 
 ## Implemented specialist capabilities
 
-- **Research:** keyless live web search through DDGS, with the RSS/news fallback path, source URLs, and explicit uncertainty when search is unavailable. Search snippets remain unverified leads.
+- **Research:** keyless live web search through DDGS, with source URLs, and explicit uncertainty when search is unavailable. Search snippets remain unverified leads.
 - **Coding:** programming explanations, debugging guidance, and safe static inspection of fenced Python snippets (syntax parsing, imports, functions/classes, and selected high-risk call patterns). User code is never executed.
 - **RAG / Knowledge:** authenticated document upload for text-based PDF, DOCX, TXT, and CSV; chunk storage; BM25-style lexical retrieval; filename/page citations; untrusted-document prompt boundaries.
 - **Task:** workspace-scoped task creation, listing, pending/completed filtering, completion, deletion, and priority 1–5 on creation.
