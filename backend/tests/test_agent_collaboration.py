@@ -265,3 +265,29 @@ def test_task_extraction_keeps_only_bounded_unique_action_items():
         "Inspect the current API contract",
         "Add regression tests for invalid citations.",
     ]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_returns_structured_task_items_for_explicit_task_workflow(monkeypatch):
+    async def fake_agent_node(state):
+        if state["agent"] == "research":
+            return {"response": "Finding: current approach."}
+        return {
+            "response": "1. Inspect the existing implementation.\\n2. Add focused regression tests.",
+        }
+
+    async def fake_generate_text(prompt):
+        return "Research findings and two concrete follow-up tasks."
+
+    monkeypatch.setattr(graph_module, "agent_node", fake_agent_node)
+    monkeypatch.setattr(graph_module, "generate_text", fake_generate_text)
+
+    result = await graph_module.coordinator_node({
+        "message": "Research current RAG methods and turn findings into tasks",
+    })
+
+    assert result["task_items"] == [
+        "Inspect the existing implementation.",
+        "Add focused regression tests.",
+    ]
+    assert result["agents_used"] == ["research", "task"]
