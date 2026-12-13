@@ -24,7 +24,7 @@ This repository is a functional MVP foundation. The following status distinguish
 - PDF extraction is text-only; scanned PDFs require OCR, which is not implemented.
 - CSV analysis is descriptive and bounded; it is not a general Python/pandas execution environment, SQL analyst, or charting engine.
 - Research performs keyless live text search through the open-source DDGS metasearch library; results are limited to five unverified snippets and can be unavailable due to provider rate limits or network restrictions.
-- Browser does not perform live page fetching or interactive browser automation.
+- Browser can fetch one public HTTP/HTTPS HTML or text page in read-only mode. The fetcher rejects non-public IP destinations and credential URLs, pins the connection to a validated public IP, refuses redirects, accepts only standard HTTP/HTTPS ports, and applies connection/time/response/text limits. It does not run JavaScript or automate a browser.
 - Email can draft text but cannot connect to or send through Gmail.
 - Coding generates and explains code but does not execute untrusted code in a sandbox.
 - Agent runs are synchronous; there is no durable checkpointing, background queue, cancellation, or token streaming.
@@ -32,7 +32,7 @@ This repository is a functional MVP foundation. The following status distinguish
 ## Not implemented
 
 - Gmail OAuth, mailbox access, and sending with explicit user confirmation.
-- Secure browser automation, domain allowlists, and safe page extraction.
+- Interactive browser automation, JavaScript-rendered page support, and domain-specific allowlists. The current safe fetcher is intentionally limited to static HTML/text pages.
 - Isolated code execution sandbox.
 - Vector embeddings, vector database, hybrid retrieval, reranking, and robust citation evaluation.
 - XLSX ingestion and advanced data-analysis execution.
