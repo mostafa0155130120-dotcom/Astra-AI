@@ -88,6 +88,19 @@ class DocumentChunk(Base):
     content: Mapped[str] = mapped_column(Text)
 
 
+class AgentRunDocumentSource(Base):
+    __tablename__ = "agent_run_document_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    agent_run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    file_type: Mapped[str] = mapped_column(String(20))
+    page_numbers: Mapped[list] = mapped_column(JSON, default=list)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
 class GmailConnection(Base):
     __tablename__ = "gmail_connections"
     id: Mapped[int] = mapped_column(primary_key=True)
