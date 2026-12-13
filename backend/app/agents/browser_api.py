@@ -199,6 +199,31 @@ async def approve_browser_action(
     return {"approval_id": approval.id, "status": "approved", "session_id": session.id}
 
 
+@router.post("/approvals/{approval_id}/reject")
+async def reject_browser_action(
+    approval_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    approval = await db.scalar(
+        select(Approval).where(
+            Approval.id == approval_id,
+            Approval.user_id == user.id,
+        ).with_for_update()
+    )
+    if approval is None or approval.action != "browser.action" or approval.approved is not None:
+        raise HTTPException(status_code=404, detail="Pending browser approval not found")
+    if _approval_expired(approval.created_at):
+        approval.approved = False
+        approval.action = "browser.action.expired"
+        await db.commit()
+        raise HTTPException(status_code=410, detail="Browser approval has expired")
+    approval.approved = False
+    approval.action = "browser.action.rejected"
+    await db.commit()
+    return {"approval_id": approval.id, "status": "rejected"}
+
+
 @router.post("/runs")
 async def run_browser_actions(
     payload: BrowserRunRequest,
