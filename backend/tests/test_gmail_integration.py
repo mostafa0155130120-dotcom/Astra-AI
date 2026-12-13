@@ -4,7 +4,7 @@ from app.core.config import settings
 from app.integrations.gmail import _fernet, build_authorization_url
 
 
-def test_gmail_authorization_url_uses_offline_send_only_consent(monkeypatch):
+def test_gmail_authorization_url_uses_offline_read_only_consent(monkeypatch):
     monkeypatch.setattr(settings, "google_oauth_client_id", "test-client-id")
     monkeypatch.setattr(settings, "google_oauth_client_secret", "test-client-secret")
     monkeypatch.setattr(settings, "google_oauth_redirect_uri", "https://example.test/integrations/gmail/callback")
@@ -13,7 +13,8 @@ def test_gmail_authorization_url_uses_offline_send_only_consent(monkeypatch):
     assert url.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
     assert "access_type=offline" in url
     assert "prompt=consent" in url
-    assert "gmail.send" in url
+    assert "gmail.readonly" in url
+    assert "gmail.send" not in url
     assert "gmail.modify" not in url
 
 
@@ -79,7 +80,8 @@ class FakeApprovalDb:
 
 
 @pytest.mark.asyncio
-async def test_gmail_draft_creation_stores_pending_approval_without_sending():
+async def test_gmail_draft_creation_stores_pending_approval_without_sending(monkeypatch):
+    monkeypatch.setattr(main_module.settings, "gmail_send_enabled", True)
     db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
     user = SimpleNamespace(id=8)
     payload = GmailSendRequest(
@@ -98,6 +100,7 @@ async def test_gmail_draft_creation_stores_pending_approval_without_sending():
 
 @pytest.mark.asyncio
 async def test_gmail_approval_sends_once_and_rejects_replay(monkeypatch):
+    monkeypatch.setattr(main_module.settings, "gmail_send_enabled", True)
     approval = SimpleNamespace(
         id=12,
         user_id=8,
@@ -148,6 +151,7 @@ async def test_ambiguous_gmail_send_failure_consumes_approval_to_prevent_duplica
         raise RuntimeError("connection dropped after request")
 
     monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(main_module.settings, "gmail_send_enabled", True)
     monkeypatch.setattr(main_module, "send_gmail_message", failing_send)
     monkeypatch.setattr(main_module, "is_gmail_approval_expired", lambda created_at: False)
     try:
@@ -190,6 +194,7 @@ async def test_legacy_gmail_send_endpoint_cannot_bypass_approval():
 async def test_email_agent_creates_pending_approval_only_for_explicit_send_request(monkeypatch):
     from app import main as main_module
 
+    monkeypatch.setattr(main_module.settings, "gmail_send_enabled", True)
     db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
 
     async def fake_generate_text(prompt):
@@ -241,4 +246,49 @@ async def test_email_agent_requires_explicit_recipient_before_creating_approval(
     )
 
     assert result == {"status": "needs_recipient"}
+    assert db.added is None
+
+
+
+def test_gmail_search_query_defaults_to_recent_inbox_and_supports_unread_and_sent():
+    from app.integrations.gmail import gmail_search_query
+
+    assert gmail_search_query("اتشيك على الميل بتاعي") == "in:inbox newer_than:14d"
+    assert gmail_search_query("show unread emails") == "in:inbox is:unread newer_than:30d"
+    assert gmail_search_query("show sent emails") == "in:sent newer_than:30d"
+
+
+def test_gmail_read_request_detection_supports_arabic_and_english():
+    from app.integrations.gmail import is_gmail_read_request
+
+    assert is_gmail_read_request("اتشيك للميل بتاعي")
+    assert is_gmail_read_request("Check my inbox")
+    assert not is_gmail_read_request("Write an email to my professor")
+
+
+def test_gmail_message_body_decoder_extracts_plain_text_and_ignores_attachments():
+    import base64
+    from app.integrations.gmail import _decode_gmail_body
+
+    encoded = base64.urlsafe_b64encode("Hello from Gmail".encode()).decode().rstrip("=")
+    payload = {
+        "mimeType": "multipart/mixed",
+        "parts": [
+            {"mimeType": "text/plain", "body": {"data": encoded}},
+            {"mimeType": "application/pdf", "filename": "private.pdf", "body": {"attachmentId": "att-1"}},
+        ],
+    }
+    assert _decode_gmail_body(payload) == "Hello from Gmail"
+
+
+@pytest.mark.asyncio
+async def test_gmail_send_approval_is_disabled_by_default_in_read_only_phase():
+    from app import main as main_module
+
+    db = FakeApprovalDb(connection=SimpleNamespace(email="owner@example.com"))
+    payload = GmailSendRequest(to=["recipient@example.com"], subject="Hello", body="Draft")
+    with pytest.raises(HTTPException) as error:
+        await main_module.create_gmail_approval(payload, db, SimpleNamespace(id=8))
+    assert error.value.status_code == 403
+    assert "read-only" in error.value.detail
     assert db.added is None
