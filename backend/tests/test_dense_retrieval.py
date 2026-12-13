@@ -1,4 +1,4 @@
-from app.agents.retrieval import rank_document_chunks
+from app.agents.retrieval import expand_parent_context, rank_document_chunks
 
 
 def test_dense_retrieval_finds_semantic_candidate_without_lexical_overlap():
@@ -59,9 +59,6 @@ def test_dense_retrieval_rejects_invalid_vector_dimensions_and_non_finite_values
     )
     assert results
     assert all(item["retrieval_method"] == "hybrid_bm25_tfidf_rrf_rerank_mmr" for item in results)
-
-
-from app.agents.retrieval import expand_parent_context
 
 
 def test_parent_context_expands_only_within_same_document_and_section():
