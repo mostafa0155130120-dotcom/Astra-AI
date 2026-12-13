@@ -6,6 +6,8 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +24,7 @@ from app.agents.browserbase_provider import BrowserbaseProvider, BrowserProvider
 from app.core.config import settings
 from app.db import get_db
 from app.dependencies import current_user
-from app.models import Approval, BrowserSessionRecord, User
+from app.models import Approval, BrowserSessionRecord, BrowserContextRecord, User
 from app.llm import generate_text
 
 router = APIRouter(prefix="/browser", tags=["browser"])
@@ -68,6 +70,149 @@ class BrowserRunRequest(BaseModel):
 class BrowserPlanRequest(BaseModel):
     session_id: int
     instruction: str = Field(min_length=3, max_length=3000)
+
+class BrowserContextCreate(BaseModel):
+    session_id: int
+
+
+def _context_fernet() -> Fernet:
+    key = settings.integration_encryption_key
+    if not key:
+        raise HTTPException(status_code=503, detail="Browser Context encryption is not configured.")
+    try:
+        return Fernet(key.encode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Browser Context encryption key is invalid.") from exc
+
+
+def _decrypt_context_id(record: BrowserContextRecord) -> str:
+    try:
+        return _context_fernet().decrypt(record.encrypted_context_id.encode("utf-8")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=503, detail="Stored Browser Context could not be decrypted.") from exc
+
+
+def _browserbase_provider() -> BrowserbaseProvider:
+    _require_provider()
+    return BrowserbaseProvider(settings.browserbase_api_key, settings.browserbase_project_id)
+
+
+@router.post("/contexts", status_code=201)
+async def create_browser_context(
+    payload: BrowserContextCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Create one encrypted Browserbase Context for an approved hostname."""
+    session = await _owned_open_session(db, user.id, payload.session_id)
+    domains = session.allowed_domains or []
+    if len(domains) != 1:
+        raise HTTPException(status_code=422, detail="A persistent Context requires a session with exactly one approved hostname.")
+    hostname = str(domains[0]).strip().lower().rstrip(".")
+    if not hostname or len(hostname) > 253:
+        raise HTTPException(status_code=422, detail="Invalid approved hostname.")
+    _context_fernet()
+    existing = await db.scalar(
+        select(BrowserContextRecord).where(
+            BrowserContextRecord.user_id == user.id,
+            BrowserContextRecord.hostname == hostname,
+        )
+    )
+    if existing is not None:
+        if existing.status != "ready":
+            raise HTTPException(status_code=409, detail="A Browser Context for this website is already being provisioned or disconnected.")
+        return {"context_id": existing.id, "hostname": existing.hostname, "status": existing.status, "created_at": existing.created_at}
+
+    record = BrowserContextRecord(
+        user_id=user.id,
+        hostname=hostname,
+        encrypted_context_id="pending",
+        status="provisioning",
+    )
+    db.add(record)
+    try:
+        await db.commit()
+        await db.refresh(record)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="A Browser Context for this website already exists.") from exc
+
+    remote_context_id = None
+    try:
+        remote_context_id = await _browserbase_provider().create_context(
+            f"astra-user-{user.id}-{hostname}"
+        )
+        record.encrypted_context_id = _context_fernet().encrypt(
+            remote_context_id.encode("utf-8")
+        ).decode("utf-8")
+        record.status = "ready"
+        await db.commit()
+        await db.refresh(record)
+    except Exception as exc:
+        await db.rollback()
+        if remote_context_id:
+            try:
+                await _browserbase_provider().delete_context(remote_context_id)
+            except Exception:
+                pass
+        await db.execute(
+            BrowserContextRecord.__table__.delete().where(
+                BrowserContextRecord.id == record.id,
+                BrowserContextRecord.user_id == user.id,
+            )
+        )
+        await db.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=502, detail="Browser Context provisioning failed; no Context was made available.") from exc
+    return {"context_id": record.id, "hostname": hostname, "status": "ready", "created_at": record.created_at}
+
+
+@router.get("/contexts")
+async def list_browser_contexts(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    rows = await db.scalars(
+        select(BrowserContextRecord)
+        .where(BrowserContextRecord.user_id == user.id)
+        .order_by(BrowserContextRecord.created_at.desc())
+        .limit(100)
+    )
+    return [
+        {"context_id": row.id, "hostname": row.hostname, "status": row.status, "created_at": row.created_at}
+        for row in rows
+    ]
+
+
+@router.delete("/contexts/{context_id}")
+async def delete_browser_context(
+    context_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    record = await db.scalar(
+        select(BrowserContextRecord).where(
+            BrowserContextRecord.id == context_id,
+            BrowserContextRecord.user_id == user.id,
+        ).with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Browser Context not found.")
+    if record.status != "ready":
+        raise HTTPException(status_code=409, detail="Browser Context is not ready for deletion.")
+    remote_context_id = _decrypt_context_id(record)
+    record.status = "deleting"
+    await db.commit()
+    try:
+        await _browserbase_provider().delete_context(remote_context_id)
+    except Exception as exc:
+        record.status = "ready"
+        await db.commit()
+        raise HTTPException(status_code=502, detail="Browser Context could not be deleted remotely; the encrypted record was retained.") from exc
+    await db.delete(record)
+    await db.commit()
+    return {"deleted": True, "context_id": context_id}
 
 
 def _approval_expired(created_at: datetime) -> bool:

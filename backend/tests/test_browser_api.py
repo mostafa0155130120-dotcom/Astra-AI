@@ -224,3 +224,67 @@ async def test_browser_planner_requires_server_side_ai_provider(monkeypatch):
             SimpleNamespace(id=5),
         )
     assert exc.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_browser_context_is_owner_scoped_and_encrypted(monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.models import BrowserContextRecord
+
+    session = SimpleNamespace(id=44, status="ready", allowed_domains=["example.com"], user_id=5)
+    db = FakeDb([session, None])
+    encryption_key = Fernet.generate_key().decode()
+    monkeypatch.setattr(browser_api.settings, "integration_encryption_key", encryption_key)
+    monkeypatch.setattr(browser_api, "_require_provider", lambda: None)
+
+    class FakeProvider:
+        async def create_context(self, name):
+            assert name == "astra-user-5-example.com"
+            return "remote-context-secret"
+
+    monkeypatch.setattr(browser_api, "_browserbase_provider", lambda: FakeProvider())
+    result = await browser_api.create_browser_context(
+        browser_api.BrowserContextCreate(session_id=44), db, SimpleNamespace(id=5)
+    )
+
+    assert result["context_id"] == 91
+    assert result["hostname"] == "example.com"
+    assert isinstance(db.added, BrowserContextRecord)
+    assert db.added.user_id == 5
+    assert db.added.status == "ready"
+    assert "remote-context-secret" not in db.added.encrypted_context_id
+    assert Fernet(encryption_key.encode()).decrypt(
+        db.added.encrypted_context_id.encode()
+    ).decode() == "remote-context-secret"
+
+
+@pytest.mark.asyncio
+async def test_browser_context_requires_exactly_one_approved_hostname():
+    session = SimpleNamespace(id=44, status="ready", allowed_domains=["example.com", "other.com"], user_id=5)
+    db = FakeDb([session])
+    with pytest.raises(HTTPException) as error:
+        await browser_api.create_browser_context(
+            browser_api.BrowserContextCreate(session_id=44), db, SimpleNamespace(id=5)
+        )
+    assert error.value.status_code == 422
+    assert db.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_browser_context_decrypt_failure_fails_closed(monkeypatch):
+    from app.models import BrowserContextRecord
+
+    record = BrowserContextRecord(
+        user_id=5,
+        hostname="example.com",
+        encrypted_context_id="not-a-valid-fernet-token",
+        status="ready",
+    )
+    monkeypatch.setattr(
+        browser_api.settings,
+        "integration_encryption_key",
+        "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+    )
+    with pytest.raises(HTTPException) as error:
+        browser_api._decrypt_context_id(record)
+    assert error.value.status_code == 503
