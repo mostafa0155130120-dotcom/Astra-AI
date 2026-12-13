@@ -238,3 +238,17 @@ async def test_browserbase_blocks_unapproved_subresource_hosts(provider_and_fake
     await context.route_handler(route)
     assert route.aborted is True
     assert route.continued is False
+
+@pytest.mark.asyncio
+async def test_browserbase_requires_navigation_before_interaction(provider_and_fakes):
+    from app.agents.browserbase_provider import BrowserProviderError
+
+    provider, browser = provider_and_fakes
+    with pytest.raises(BrowserProviderError, match="not yet verified|failed"):
+        await provider.run_actions(
+            "user-1",
+            {"example.com"},
+            [BrowserAction(BrowserActionKind.CLICK, selector="#submit")],
+            approved_action_indexes={0},
+        )
+    assert browser.closed is True
