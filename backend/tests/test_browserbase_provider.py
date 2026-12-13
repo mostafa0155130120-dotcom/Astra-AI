@@ -89,6 +89,10 @@ class FakePage:
 class FakeContext:
     def __init__(self):
         self.pages = [FakePage()]
+        self.route_handler = None
+
+    async def route(self, pattern, handler):
+        self.route_handler = handler
 
     async def new_page(self):
         page = FakePage()
@@ -204,3 +208,33 @@ async def test_browserbase_requires_authenticated_user(provider_and_fakes):
             {"example.com"},
             [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
         )
+
+@pytest.mark.asyncio
+async def test_browserbase_blocks_unapproved_subresource_hosts(provider_and_fakes):
+    provider, browser = provider_and_fakes
+    await provider.run_actions(
+        "user-1",
+        {"example.com"},
+        [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com")],
+    )
+    context = browser.contexts[0]
+    assert context.route_handler is not None
+
+    class FakeRequest:
+        url = "https://tracker.example.net/pixel"
+
+    class FakeRoute:
+        request = FakeRequest()
+        aborted = False
+        continued = False
+
+        async def abort(self):
+            self.aborted = True
+
+        async def continue_(self):
+            self.continued = True
+
+    route = FakeRoute()
+    await context.route_handler(route)
+    assert route.aborted is True
+    assert route.continued is False
