@@ -78,7 +78,7 @@ class FakePage:
         self.mouse = FakeMouse()
 
     async def goto(self, url, wait_until=None, timeout=None):
-        self.url = url
+        self.url = getattr(self, "redirect_url", url)
 
     def locator(self, selector):
         return FakeLocator(self, selector)
@@ -250,5 +250,19 @@ async def test_browserbase_requires_navigation_before_interaction(provider_and_f
             {"example.com"},
             [BrowserAction(BrowserActionKind.CLICK, selector="#submit")],
             approved_action_indexes={0},
+        )
+    assert browser.closed is True
+
+@pytest.mark.asyncio
+async def test_browserbase_rejects_navigation_redirect_to_another_host(provider_and_fakes):
+    from app.agents.browserbase_provider import BrowserProviderError
+
+    provider, browser = provider_and_fakes
+    browser.contexts[0].pages[0].redirect_url = "https://other.example.net/"
+    with pytest.raises(BrowserProviderError):
+        await provider.run_actions(
+            "user-1",
+            {"example.com", "other.example.net"},
+            [BrowserAction(BrowserActionKind.NAVIGATE, url="https://example.com/")],
         )
     assert browser.closed is True
