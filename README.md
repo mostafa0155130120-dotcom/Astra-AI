@@ -73,3 +73,10 @@ Read docs/implementation-status.md, docs/architecture.md, and docs/production-re
 - Add deterministic, question-aware calculations for explicit sum, average, minimum, maximum, and count requests. Numeric measures and categorical grouping columns must be named in the question; grouped aggregates are calculated from aligned rows, not inferred from retrieved snippets.
 - Arabic and English aggregate/grouping cues are supported. Ambiguous or unnamed columns produce an explicit limitation rather than a guessed calculation.
 - All dataset reads remain scoped to the authenticated user's documents; profiling and calculations are bounded to 5,000 rows per dataset.
+
+
+### Conditional table queries and ranking
+- Deterministic table analysis can apply explicitly named equality and numeric comparison filters (`=`, `!=`, `>`, `<`, `>=`, `<=`) before aggregate calculations.
+- Supports bounded top-N selection (1–50 rows) ranked by an explicitly named numeric column, with filters applied before ranking.
+- English and Arabic ranking cues are supported. The ranking column is parsed separately from filter columns; if the ranking column is missing or non-numeric, Astra returns a clear limitation instead of guessing.
+- Filters are applied to complete source rows, preserving row alignment. The existing authenticated-user document scope and 5,000-row per-dataset bound remain in force.
