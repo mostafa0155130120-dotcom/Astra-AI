@@ -5,11 +5,10 @@ from app.models import Task, Memory
 
 
 def _uses_arabic(message: str) -> bool:
-    """Use Arabic only when the user's current request is primarily Arabic."""
     letters = [ch for ch in message if ch.isalpha()]
     if not letters:
         return False
-    arabic = sum("\\u0600" <= ch <= "\\u06FF" for ch in letters)
+    arabic = sum("\u0600" <= ch <= "\u06FF" for ch in letters)
     return arabic / len(letters) >= 0.25
 
 
@@ -40,12 +39,12 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             if not tasks:
                 return _localized(text, "مفيش مهام مطابقة لطلبك.", "There are no tasks matching that request.")
             heading = _localized(text, "مهامك:", "Your tasks:")
-            return heading + "\\n" + "\\n".join(
+            return heading + "\n" + "\n".join(
                 f"{'✓' if task.status == 'completed' else '○'} #{task.id} — {task.description} (priority {task.priority}/5)"
                 for task in tasks
             )
 
-        complete = re.search(r"(?:complete|finish|done|mark\\s+done|اكمل|خلص|انهِ|انهي).*?#?\\s*(\\d+)", lowered)
+        complete = re.search(r"(?:complete|finish|done|mark\s+done|اكمل|خلص|انهِ|انهي).*?#?\s*(\d+)", lowered)
         if complete:
             task_id = int(complete.group(1))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
@@ -55,7 +54,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             await db.commit()
             return _localized(text, f"تم إنجاز المهمة #{task.id}: {task.description}", f"Task #{task.id} completed: {task.description}")
 
-        delete_match = re.search(r"(?:delete|remove|cancel)\\s+task\\s+#?\\s*(\\d+)|(?:احذف|امسح|الغِ|الغي)\\s+(?:المهمة|مهمة)\\s*#?\\s*(\\d+)", lowered)
+        delete_match = re.search(r"(?:delete|remove|cancel)\s+task\s+#?\s*(\d+)|(?:احذف|امسح|الغِ|الغي)\s+(?:المهمة|مهمة)\s*#?\s*(\d+)", lowered)
         if delete_match:
             task_id = int(delete_match.group(1) or delete_match.group(2))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
@@ -68,13 +67,13 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
         is_create = any(k in lowered for k in ["add task", "create task", "new task", "ضيف مهمة", "اضف مهمة", "أضف مهمة", "اعمل مهمة", "سجل مهمة", "عايز اعمل تاسك"])
         if is_create:
             description = _clean_command(text, [
-                r"^(?:please\\s+)?(?:add|create|new)\\s+task\\s*",
-                r"^(?:ضيف|اضف|أضف|اعمل|سجل)\\s+(?:لي\\s+)?(?:مهمة|تاسك)\\s*",
-                r"^عايز\\s+اعمل\\s+(?:مهمة|تاسك)\\s*",
+                r"^(?:please\s+)?(?:add|create|new)\s+task\s*",
+                r"^(?:ضيف|اضف|أضف|اعمل|سجل)\s+(?:لي\s+)?(?:مهمة|تاسك)\s*",
+                r"^عايز\s+اعمل\s+(?:مهمة|تاسك)\s*",
             ])
             if not description:
                 return _localized(text, "اكتب وصف المهمة بعد «ضيف مهمة».", "Please add a description after “add task”.")
-            priority_match = re.search(r"(?:priority|أولوية|اولوية)\\s*([1-5])", description, re.IGNORECASE)
+            priority_match = re.search(r"(?:priority|أولوية|اولوية)\s*([1-5])", description, re.IGNORECASE)
             priority = int(priority_match.group(1)) if priority_match else 3
             if priority_match:
                 description = (description[:priority_match.start()] + description[priority_match.end():]).strip(" ,؛")
@@ -97,9 +96,9 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             if not memories:
                 return _localized(text, "لسه مفيش معلومات محفوظة.", "There are no saved memories yet.")
             heading = _localized(text, "المعلومات المحفوظة:", "Saved information:")
-            return heading + "\\n" + "\\n".join(f"• #{item.id} [{item.category}] {item.content}" for item in memories)
+            return heading + "\n" + "\n".join(f"• #{item.id} [{item.category}] {item.content}" for item in memories)
 
-        delete_match = re.search(r"(?:delete|remove|forget)\\s+memory\\s+#?\\s*(\\d+)|(?:احذف|امسح|انسى|انسَ)\\s+(?:الذاكرة|المعلومة|ذكرى)\\s*#?\\s*(\\d+)", lowered)
+        delete_match = re.search(r"(?:delete|remove|forget)\s+memory\s+#?\s*(\d+)|(?:احذف|امسح|انسى|انسَ)\s+(?:الذاكرة|المعلومة|ذكرى)\s*#?\s*(\d+)", lowered)
         if delete_match:
             memory_id = int(delete_match.group(1) or delete_match.group(2))
             item = await db.scalar(select(Memory).where(Memory.id == memory_id, Memory.user_id == user_id))
@@ -112,10 +111,10 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
         is_save = any(k in lowered for k in ["remember that", "remember:", "save memory", "store this", "افتكر ان", "افتكر إن", "احفظ ان", "احفظ إن", "خزن ان", "خزن إن", "سجل عندك"])
         if is_save:
             content = _clean_command(text, [
-                r"^(?:please\\s+)?remember\\s+that\\s*",
-                r"^remember:\\s*",
-                r"^(?:save memory|store this)\\s*",
-                r"^(?:افتكر ان|افتكر إن|احفظ ان|احفظ إن|خزن ان|خزن إن|سجل عندك)\\s*",
+                r"^(?:please\s+)?remember\s+that\s*",
+                r"^remember:\s*",
+                r"^(?:save memory|store this)\s*",
+                r"^(?:افتكر ان|افتكر إن|احفظ ان|احفظ إن|خزن ان|خزن إن|سجل عندك)\s*",
             ])
             if not content:
                 return _localized(text, "اكتب المعلومة اللي عايزني أحفظها.", "Please provide the information you want me to remember.")
@@ -125,13 +124,13 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             await db.refresh(item)
             return _localized(text, f"حفظت المعلومة في مساحة العمل برقم #{item.id}.", f"Saved this memory in your workspace as #{item.id}.")
 
-        terms = [word for word in re.findall(r"[\\w\\u0600-\\u06FF]+", text) if len(word) > 2]
+        terms = [word for word in re.findall(r"[\w\u0600-\u06FF]+", text) if len(word) > 2]
         query = select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50)
         rows = list(await db.scalars(query))
         matches = [item for item in rows if any(term.lower() in item.content.lower() for term in terms)]
         if not matches:
             return _localized(text, "ملقتش معلومة محفوظة مرتبطة بسؤالك. تقدر تحفظ معلومة بقول «افتكر إن ...».", "I could not find a saved memory related to your question. Say “remember that …” to save one.")
         heading = _localized(text, "لقيت المعلومات دي في الذاكرة:", "I found these matching memories:")
-        return heading + "\\n" + "\\n".join(f"• #{item.id} [{item.category}] {item.content}" for item in matches[:10])
+        return heading + "\n" + "\n".join(f"• #{item.id} [{item.category}] {item.content}" for item in matches[:10])
 
     return None
