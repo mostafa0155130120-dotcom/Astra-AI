@@ -22,11 +22,12 @@ def build_collaboration_plan(message: str) -> list[str]:
     task_intent = any(
         term in text
         for term in (
-            "plan", "action plan", "roadmap", "next steps", "turn this into tasks",
+            "plan", "action plan", "roadmap", "next steps", "create tasks", "add tasks",
+            "create follow-up tasks", "make tasks from", "turn this into tasks",
             "turn the findings into tasks", "turn findings into tasks", "convert findings into tasks",
             "make a plan", "summarize and plan", "summary and plan", "لخص واعمل خطة",
             "لخص الصفحة واعمل خطة", "خطة", "خطوات تنفيذية", "حول النتائج لمهام",
-            "حوّل النتائج لمهام", "اعمل خطة",
+            "حوّل النتائج لمهام", "اعمل خطة", "اعمل مهام", "أضف المهام", "ضيف المهام",
         )
     )
     page_analysis_intent = any(
