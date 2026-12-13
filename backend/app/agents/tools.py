@@ -182,9 +182,9 @@ async def _search_google_news_rss(query: str) -> list[dict]:
 
 def _fallback_search_queries(query: str) -> list[str]:
     """Prefer concise named items from a long research instruction when present."""
-    match = re.search(r"\\(([^()]{4,300})\\)", query)
+    match = re.search(r"\(([^()]{4,300})\)", query)
     if match:
-        terms = [part.strip(" \\t\\n.,;:") for part in re.split(r",|\\band\\b", match.group(1), flags=re.IGNORECASE)]
+        terms = [part.strip(" \\t\\n.,;:") for part in re.split(r",|\band\b", match.group(1), flags=re.IGNORECASE)]
         terms = [term for term in terms if 3 <= len(term) <= 100]
         if terms:
             return terms[:4]
