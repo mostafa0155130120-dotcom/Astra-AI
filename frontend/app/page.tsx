@@ -277,6 +277,10 @@ export default function Home() {
     try {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
+      if (data.email_approval?.status === "pending") {
+        setGmailApproval(data.email_approval);
+        setGmailNotice("Astra prepared an email approval. Review the exact message in the Gmail panel before sending.");
+      }
       setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
