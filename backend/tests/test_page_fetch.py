@@ -154,3 +154,29 @@ def test_abort_connection_shuts_down_active_socket():
 def test_abort_connection_tolerates_missing_socket():
     connection = type("Connection", (), {"sock": None})()
     page_fetch._abort_connection(connection)
+
+
+
+def test_dns_lookup_has_a_hard_wait_deadline(monkeypatch):
+    import time
+
+    def stalled_lookup(*args, **kwargs):
+        time.sleep(0.15)
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", stalled_lookup)
+    monkeypatch.setattr(page_fetch, "DNS_TIMEOUT_SECONDS", 0.01)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="lookup timed out"):
+        page_fetch._resolve_public_ip("slow.example", 443)
+    assert time.monotonic() - started < 0.1
+
+
+def test_dns_lookup_rejects_when_bounded_capacity_is_exhausted(monkeypatch):
+    class NoCapacity:
+        def acquire(self, blocking=False):
+            return False
+
+    monkeypatch.setattr(page_fetch, "_DNS_SLOTS", NoCapacity())
+    with pytest.raises(TimeoutError, match="capacity"):
+        page_fetch._resolve_public_ip("busy.example", 443)
