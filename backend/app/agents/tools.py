@@ -2,6 +2,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Task, Memory
+from app.agents.tool_registry import can_execute_automatically
 
 
 def _uses_arabic(message: str) -> bool:
@@ -48,6 +49,8 @@ async def execute_native_agent(
 
     if agent == "task":
         if ("task" in lowered and any(k in lowered for k in ["list", "show", "display", "my", "pending", "completed", "all"])) or any(k in lowered for k in ["مهامي", "اعرض المهام", "كل المهام", "قائمة المهام"]):
+            if not can_execute_automatically("task.list"):
+                raise PermissionError("Task listing is not permitted by the tool policy.")
             query = select(Task).where(Task.user_id == user_id).order_by(Task.created_at.desc()).limit(50)
             if any(k in lowered for k in ["pending", "incomplete", "غير المنجزة", "المعلقة"]):
                 query = query.where(Task.status != "completed")
@@ -64,6 +67,8 @@ async def execute_native_agent(
 
         complete = re.search(r"(?:complete|finish|done|mark\s+done|اكمل|خلص|انهِ|انهي).*?#?\s*(\d+)", lowered)
         if complete:
+            if not can_execute_automatically("task.update"):
+                raise PermissionError("Task updates are not permitted by the tool policy.")
             task_id = int(complete.group(1))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
             if task is None:
@@ -80,6 +85,8 @@ async def execute_native_agent(
 
         delete_match = re.search(r"(?:delete|remove|cancel)\s+task\s+#?\s*(\d+)|(?:احذف|امسح|الغِ|الغي)\s+(?:المهمة|مهمة)\s*#?\s*(\d+)", lowered)
         if delete_match:
+            if not can_execute_automatically("task.delete"):
+                raise PermissionError("Task deletion is not permitted by the tool policy.")
             task_id = int(delete_match.group(1) or delete_match.group(2))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
             if task is None:
@@ -96,6 +103,8 @@ async def execute_native_agent(
 
         is_create = any(k in lowered for k in ["add task", "create task", "new task", "ضيف مهمة", "اضف مهمة", "أضف مهمة", "اعمل مهمة", "سجل مهمة", "عايز اعمل تاسك"])
         if is_create:
+            if not can_execute_automatically("task.create"):
+                raise PermissionError("Task creation is not permitted by the tool policy.")
             description = _clean_command(text, [
                 r"^(?:please\s+)?(?:add|create|new)\s+task\s*",
                 r"^(?:ضيف|اضف|أضف|اعمل|سجل)\s+(?:لي\s+)?(?:مهمة|تاسك)\s*",
@@ -123,6 +132,8 @@ async def execute_native_agent(
 
     if agent == "memory":
         if (("memori" in lowered or "memory" in lowered) and any(k in lowered for k in ["list", "show", "display", "all", "saved"])) or any(k in lowered for k in ["what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
+            if not can_execute_automatically("memory.read"):
+                raise PermissionError("Memory reading is not permitted by the tool policy.")
             rows = await db.scalars(select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50))
             memories = list(rows)
             if not memories:
@@ -132,6 +143,8 @@ async def execute_native_agent(
 
         delete_match = re.search(r"(?:delete|remove|forget)\s+memory\s+#?\s*(\d+)|(?:احذف|امسح|انسى|انسَ)\s+(?:الذاكرة|المعلومة|ذكرى)\s*#?\s*(\d+)", lowered)
         if delete_match:
+            if not can_execute_automatically("memory.delete"):
+                raise PermissionError("Memory deletion is not permitted by the tool policy.")
             memory_id = int(delete_match.group(1) or delete_match.group(2))
             item = await db.scalar(select(Memory).where(Memory.id == memory_id, Memory.user_id == user_id))
             if item is None:
@@ -148,6 +161,8 @@ async def execute_native_agent(
 
         is_save = any(k in lowered for k in ["remember that", "remember:", "save memory", "store this", "افتكر ان", "افتكر إن", "احفظ ان", "احفظ إن", "خزن ان", "خزن إن", "سجل عندك"])
         if is_save:
+            if not can_execute_automatically("memory.create"):
+                raise PermissionError("Memory creation is not permitted by the tool policy.")
             content = _clean_command(text, [
                 r"^(?:please\s+)?remember\s+that\s*",
                 r"^remember:\s*",
@@ -166,6 +181,8 @@ async def execute_native_agent(
                 raise RuntimeError("Memory creation could not be verified after flush.")
             return _localized(text, f"حفظت المعلومة في مساحة العمل برقم #{item.id}.", f"Saved this memory in your workspace as #{item.id}.")
 
+        if not can_execute_automatically("memory.read"):
+            raise PermissionError("Memory reading is not permitted by the tool policy.")
         terms = [word for word in re.findall(r"[\w\u0600-\u06FF]+", text) if len(word) > 2]
         query = select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50)
         rows = list(await db.scalars(query))
