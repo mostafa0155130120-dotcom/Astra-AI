@@ -1014,7 +1014,7 @@ async def agent_run_document_sources(
                 "file_type": row.file_type,
                 "page_numbers": row.page_numbers or [],
                 "chunk_count": row.chunk_count,
-                "retrieval_details": row.retrieval_details or [],
+                "retrieval_details": getattr(row, "retrieval_details", None) or [],
                 "created_at": row.created_at,
             }
             for row in rows
