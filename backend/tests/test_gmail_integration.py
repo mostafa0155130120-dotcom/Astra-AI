@@ -24,3 +24,20 @@ def test_gmail_refresh_token_encryption_round_trip(monkeypatch):
     encrypted = _fernet().encrypt(b"refresh-token")
     assert _fernet().decrypt(encrypted) == b"refresh-token"
     assert b"refresh-token" not in encrypted
+
+
+from datetime import datetime, timedelta, timezone
+
+from app.integrations.gmail import is_gmail_approval_expired
+
+
+def test_gmail_approval_expires_after_thirty_minutes():
+    now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+    assert not is_gmail_approval_expired(now - timedelta(minutes=29), now)
+    assert is_gmail_approval_expired(now - timedelta(minutes=31), now)
+
+
+def test_gmail_approval_expiry_treats_naive_database_timestamp_as_utc():
+    now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+    created_at = (now - timedelta(minutes=31)).replace(tzinfo=None)
+    assert is_gmail_approval_expired(created_at, now)
