@@ -145,6 +145,7 @@ def rank_document_chunks(
         )
         candidates.append({
             **item,
+            "_source_index": index,
             "retrieval_score": round(rrf_score, 6),
             "rerank_score": round(rerank_score, 6),
             "retrieval_method": "hybrid_bm25_tfidf_rrf_rerank_mmr",
@@ -168,14 +169,7 @@ def rank_document_chunks(
         best_position = 0
         best_value = float("-inf")
         for position, candidate in enumerate(remaining):
-            index = chunks.index(next(
-                original for original in chunks
-                if original is candidate or (
-                    original.get("document_id") == candidate.get("document_id")
-                    and original.get("chunk_id") == candidate.get("chunk_id")
-                    and original.get("content") == candidate.get("content")
-                )
-            ))
+            index = candidate["_source_index"]
             redundancy = max(
                 (
                     _jaccard(set(tokenized[index]), set(tokenized[chosen_index]))
@@ -188,12 +182,9 @@ def rank_document_chunks(
                 best_value = value
                 best_position = position
         candidate = remaining.pop(best_position)
-        original_index = next(
-            i for i, original in enumerate(chunks)
-            if original.get("document_id") == candidate.get("document_id")
-            and original.get("chunk_id") == candidate.get("chunk_id")
-            and original.get("content") == candidate.get("content")
-        )
-        selected.append((candidate["rerank_score"], original_index, candidate))
+        selected.append((candidate["rerank_score"], candidate["_source_index"], candidate))
 
-    return [item for _, _, item in selected]
+    return [
+        {key: value for key, value in item.items() if key != "_source_index"}
+        for _, _, item in selected
+    ]
