@@ -69,5 +69,6 @@ async def test_manual_login_rejects_live_view_urls_outside_browserbase_domain():
     provider = BrowserbaseLiveLoginProvider(
         "server-key", "project-id", http_client_factory=UnsafeClient
     )
+    session_id = await provider.create_manual_login_session("ctx_123", "example.com")
     with pytest.raises(Exception, match="unsafe Live View URL"):
-        await provider.create_manual_login_session("ctx_123", "example.com")
+        await provider.get_live_view_url(session_id)
