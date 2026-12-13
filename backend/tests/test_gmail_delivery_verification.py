@@ -216,3 +216,62 @@ async def test_agent_run_failure_persistence_is_safe_when_run_is_missing():
             raise AssertionError("No row means no commit is required.")
 
     await _mark_agent_run_failed(MissingRunDb(), 999, 8)
+
+
+def test_persist_tool_execution_logs_stores_only_allowlisted_metadata():
+    from app.main import _persist_tool_execution_logs
+
+    class CaptureDb:
+        def __init__(self):
+            self.rows = []
+
+        def add(self, row):
+            self.rows.append(row)
+
+    db = CaptureDb()
+    rows = _persist_tool_execution_logs(
+        db,
+        user_id=8,
+        run_id=91,
+        trace=[{
+            "tool": "task.create",
+            "operation": "create",
+            "status": "completed",
+            "verified": True,
+            "attempts": 1,
+            "result_count": 2,
+            "description": "private task content",
+            "body": "private email body",
+            "access_token": "never-store-this",
+        }],
+    )
+
+    assert len(rows) == 1
+    assert db.rows == rows
+    row = rows[0]
+    assert row.user_id == 8
+    assert row.agent_run_id == 91
+    assert row.tool == "task.create"
+    assert row.status == "completed"
+    assert row.verified is True
+    assert row.details == {"result_count": 2}
+    assert "private task content" not in str(row.details)
+    assert "never-store-this" not in str(row.details)
+
+
+def test_persist_tool_execution_logs_skips_incomplete_trace_entries():
+    from app.main import _persist_tool_execution_logs
+
+    class CaptureDb:
+        def __init__(self):
+            self.rows = []
+
+        def add(self, row):
+            self.rows.append(row)
+
+    db = CaptureDb()
+    rows = _persist_tool_execution_logs(
+        db, 8, 91, [{"tool": "task.create", "status": "completed"}]
+    )
+    assert rows == []
+    assert db.rows == []
