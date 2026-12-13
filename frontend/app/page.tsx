@@ -9,6 +9,7 @@ type DocumentPreview = { document_id: number; filename: string; file_type: strin
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null; read_only?: boolean; needs_reconnect?: boolean };
+type BrowserSession = { session_id: number; status: string; allowed_domains: string[]; can_execute: boolean; created_at?: string; closed_at?: string | null };
 type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
 type GmailMessageDetail = GmailMessage & { body: string; account: string };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
@@ -72,7 +73,7 @@ export default function Home() {
   const [gmailNotice,setGmailNotice] = useState("");
   const [gmailQuery,setGmailQuery] = useState("in:inbox newer_than:14d");
   const [gmailMessages,setGmailMessages] = useState<GmailMessage[]>([]);
-  const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);
+  const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);\n  const [browserSessions,setBrowserSessions] = useState<BrowserSession[]>([]);\n  const [browserDomains,setBrowserDomains] = useState("");\n  const [browserBusy,setBrowserBusy] = useState(false);\n  const [browserNotice,setBrowserNotice] = useState("");
 
   async function refreshConversations(accessToken: string, query = conversationSearch) {
     try {
@@ -99,7 +100,7 @@ export default function Home() {
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
     if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
-    if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));
+    if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));\n    if (browserRes.ok) setBrowserSessions(await readApiResponse<BrowserSession[]>(browserRes));
   }
 
   useEffect(() => {
@@ -196,7 +197,47 @@ export default function Home() {
     } finally { setGmailBusy(false); }
   }
 
-  async function authenticate(e: FormEvent) {
+
+
+  async function saveBrowserSession(e: FormEvent) {
+    e.preventDefault();
+    if (!token) return;
+    const domains = browserDomains.split(/[\\s,]+/).map(value => value.trim()).filter(Boolean);
+    if (!domains.length) { setBrowserNotice("Add at least one website hostname."); return; }
+    setBrowserBusy(true); setBrowserNotice("");
+    try {
+      const res = await fetch("/api/browser/sessions", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ allowed_domains: domains }),
+      });
+      const data = await readApiResponse<BrowserSession & { detail?: string; message?: string }>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not save browser settings");
+      setBrowserDomains("");
+      setBrowserNotice(data.message || "Browser settings saved.");
+      const list = await fetch("/api/browser/sessions", { headers: { Authorization: "Bearer " + token } });
+      if (list.ok) setBrowserSessions(await readApiResponse<BrowserSession[]>(list));
+    } catch (err) {
+      setBrowserNotice(err instanceof Error ? err.message : "Could not save browser settings");
+    } finally { setBrowserBusy(false); }
+  }
+
+  async function closeBrowserSession(sessionId: number) {
+    if (!token) return;
+    setBrowserBusy(true); setBrowserNotice("");
+    try {
+      const res = await fetch("/api/browser/sessions/" + sessionId, {
+        method: "DELETE", headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{ detail?: string; status?: string }>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not close browser settings");
+      setBrowserSessions(items => items.map(item => item.session_id === sessionId ? { ...item, status: "closed", can_execute: false } : item));
+      setBrowserNotice("Browser session settings closed.");
+    } catch (err) {
+      setBrowserNotice(err instanceof Error ? err.message : "Could not close browser settings");
+    } finally { setBrowserBusy(false); }
+  }
+\n  async function authenticate(e: FormEvent) {
     e.preventDefault(); setError(""); setBusy(true);
     try {
       const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
@@ -653,6 +694,23 @@ export default function Home() {
             </div>}
           </>}
           {gmailNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{gmailNotice}</p>}
+        </section>
+
+        <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
+            <div><strong>Browser access · Setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Save an approved website list for a future isolated browser session.</div></div>
+            <span style={{fontSize:11,padding:"4px 8px",borderRadius:20,border:"1px solid #8a6b3d",color:"#e6c58e"}}>Not active yet</span>
+          </div>
+          <form onSubmit={saveBrowserSession} style={{display:"flex",gap:8,marginTop:12}}>
+            <input value={browserDomains} onChange={e=>setBrowserDomains(e.target.value)} aria-label="Approved website hostnames" placeholder="example.com, docs.example.com" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
+            <button type="submit" disabled={browserBusy || !browserDomains.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Saving...":"Save list"}</button>
+          </form>
+          <p style={{fontSize:11,color:"#aaa6c2",margin:"8px 0 0"}}>This only stores your allowlist. Astra cannot open pages, click, sign in, or submit forms yet. No browser cookies or local Chrome data are accessed.</p>
+          {browserSessions.map(session=><div key={session.session_id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"8px 0",borderTop:"1px solid rgba(255,255,255,.07)",marginTop:8}}>
+            <div style={{minWidth:0}}><div style={{fontSize:12,color:"#eee",overflowWrap:"anywhere"}}>{session.allowed_domains.join(", ")}</div><div style={{fontSize:11,color:"#aaa6c2"}}>#{session.session_id} · {session.status}</div></div>
+            {session.status!=="closed" && <button type="button" onClick={()=>void closeBrowserSession(session.session_id)} disabled={browserBusy} style={{padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Close</button>}
+          </div>)}
+          {browserNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{browserNotice}</p>}
         </section>
         <section className="documents-panel">
           <div className="documents-heading"><strong>My Documents</strong><span>{documents.length} files</span></div>
