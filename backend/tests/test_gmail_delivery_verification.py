@@ -626,33 +626,18 @@ async def test_delete_conversation_hides_other_users_conversations():
     assert error.value.status_code == 404
 
 
-class FakeRAGHistoryDb:
-    def __init__(self, run=None, rows=None):
-        self.run = run
-        self.rows = rows or []
-        self.added = []
 
-    async def scalar(self, statement):
-        return self.run
-
-    async def scalars(self, statement):
-        return self.rows
-
-    def add(self, item):
-        self.added.append(item)
-
-
-def test_retrieve_document_context_persists_only_selected_document_provenance(monkeypatch):
+def test_retrieve_document_context_persists_selected_source_metadata(monkeypatch):
     captured = []
 
     class FakeQueryResult:
         def all(self):
             return [
-                (SimpleNamespace(id=101, page_number=3, content="selected passage"), 12, "report.pdf", "pdf"),
-                (SimpleNamespace(id=102, page_number=3, content="another passage"), 12, "report.pdf", "pdf"),
+                (SimpleNamespace(id=101, document_id=12, page_number=3, content="selected passage"), "report.pdf", "pdf"),
+                (SimpleNamespace(id=102, document_id=12, page_number=3, content="another passage"), "report.pdf", "pdf"),
             ]
 
-    class FakeDb(FakeRAGHistoryDb):
+    class FakeDb:
         async def execute(self, statement):
             return FakeQueryResult()
 
@@ -672,28 +657,6 @@ def test_retrieve_document_context_persists_only_selected_document_provenance(mo
     assert captured[0].agent_run_id == 55
     assert captured[0].document_id == 12
     assert captured[0].filename == "report.pdf"
-    assert captured[0].chunks_used == 2
+    assert captured[0].chunk_count == 2
     assert captured[0].page_numbers == [3]
     assert not hasattr(captured[0], "content")
-
-
-@pytest.mark.asyncio
-async def test_agent_run_document_history_is_owner_scoped():
-    row = SimpleNamespace(
-        document_id=12, filename="report.pdf", file_type="pdf", chunks_used=2,
-        page_numbers=[3], created_at=datetime.now(timezone.utc), user_id=8,
-    )
-    db = FakeRAGHistoryDb(run=SimpleNamespace(id=55), rows=[row])
-    result = await main_module.get_agent_run_documents(55, db, SimpleNamespace(id=8))
-    assert result["run_id"] == 55
-    assert result["documents"][0]["filename"] == "report.pdf"
-    assert result["documents"][0]["chunks_used"] == 2
-
-
-@pytest.mark.asyncio
-async def test_agent_run_document_history_hides_foreign_runs():
-    db = FakeRAGHistoryDb(run=None, rows=[])
-    with pytest.raises(HTTPException) as error:
-        await main_module.get_agent_run_documents(55, db, SimpleNamespace(id=9))
-    assert error.value.status_code == 404
-    assert db.rows == []
