@@ -90,17 +90,7 @@ def rank_document_chunks(
     if not chunks or limit <= 0:
         return []
     if include_all:
-        return [
-            {
-                **item,
-                "retrieval_score": 1.0,
-                "rerank_score": 1.0,
-                "retrieval_method": "full_document_summary",
-                "retrieval_reason": "Included to preserve full-document summary coverage.",
-                "score_components": {"coverage": 1.0, "phrase_match": 0.0},
-            }
-            for item in chunks[:limit]
-        ]
+        return chunks[:limit]
 
     query_terms = tokenize(query)
     if not query_terms:
