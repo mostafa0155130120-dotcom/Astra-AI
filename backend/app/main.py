@@ -9,8 +9,8 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution
-from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution, BrowserSessionRecord
+from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest, BrowserSessionCreate
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
 from app.agents.memory_context import retrieve_memory_context
@@ -21,6 +21,7 @@ from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from app.integrations.gmail import (build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
 from app.agents.tool_registry import get_tool_policy
+from app.agents.browser_automation import validate_target_url, BrowserPolicyError
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -97,6 +98,91 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Authorization","Content-Type"])
+
+
+
+@app.post("/browser/sessions")
+async def create_browser_session(
+    payload: BrowserSessionCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Persist a user-scoped browser session request without starting a live browser."""
+    normalized_domains = []
+    try:
+        for raw_domain in payload.allowed_domains:
+            domain = raw_domain.strip().lower().rstrip(".")
+            if not domain or "://" in domain or "/" in domain or "*" in domain:
+                raise BrowserPolicyError("Enter hostnames only, without paths or wildcards.")
+            validate_target_url(f"https://{domain}", {domain})
+            if domain not in normalized_domains:
+                normalized_domains.append(domain)
+    except (BrowserPolicyError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    session = BrowserSessionRecord(
+        user_id=user.id,
+        allowed_domains=normalized_domains,
+        status="provider_not_configured",
+    )
+    db.add(session)
+    await db.commit()
+    await db.refresh(session)
+    return {
+        "session_id": session.id,
+        "status": session.status,
+        "allowed_domains": session.allowed_domains,
+        "can_execute": False,
+        "message": "Session settings saved. A remote browser provider is not configured, so no website has been opened and no actions can run yet.",
+    }
+
+
+@app.get("/browser/sessions")
+async def list_browser_sessions(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """List only the authenticated user's browser session records."""
+    rows = await db.scalars(
+        select(BrowserSessionRecord)
+        .where(BrowserSessionRecord.user_id == user.id)
+        .order_by(BrowserSessionRecord.created_at.desc())
+        .limit(50)
+    )
+    return [
+        {
+            "session_id": row.id,
+            "status": row.status,
+            "allowed_domains": row.allowed_domains or [],
+            "can_execute": False,
+            "created_at": row.created_at,
+            "closed_at": row.closed_at,
+        }
+        for row in rows
+    ]
+
+
+@app.delete("/browser/sessions/{session_id}")
+async def close_browser_session(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Close the caller's session record; never reveal another user's records."""
+    session = await db.scalar(
+        select(BrowserSessionRecord).where(
+            BrowserSessionRecord.id == session_id,
+            BrowserSessionRecord.user_id == user.id,
+        )
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Browser session not found")
+    if session.status != "closed":
+        session.status = "closed"
+        session.closed_at = datetime.now(timezone.utc)
+        await db.commit()
+    return {"session_id": session.id, "status": "closed", "can_execute": False}
+
 
 @app.post("/integrations/gmail/connect")
 async def gmail_connect(user: User = Depends(current_user)):
