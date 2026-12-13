@@ -492,8 +492,6 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
     )
     chunks = [
         {
-            "chunk_id": chunk.id,
-            "document_id": chunk.document_id,
             "document_id": document_id,
             "chunk_id": chunk.id,
             "filename": filename,
@@ -890,7 +888,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     )
             if effective_agent in {"rag", "data_analyst"} or required_agents.intersection({"rag", "data_analyst"}):
                 retrieval_query = build_contextual_query(payload.message, history_rows)
-                context, document_sources = await retrieve_document_context(db, user.id, retrieval_query)
+                context, document_sources = await retrieve_document_context(db, user.id, retrieval_query, run_id=run_id)
                 if context:
                     agent_message += (
                         "\n\nUse only the following retrieved excerpts from this user's uploaded files as supporting evidence. "
