@@ -1,0 +1,40 @@
+from app.agents.retrieval import rank_document_chunks, tokenize
+
+
+def test_hybrid_retrieval_returns_relevant_chunks_with_method_metadata():
+    chunks = [
+        {"content": "Python list comprehensions create lists from iterables."},
+        {"content": "SQL joins combine rows from related database tables."},
+        {"content": "A Python dictionary stores key value pairs."},
+    ]
+
+    results = rank_document_chunks(chunks, "Python dictionaries and key value pairs", limit=2)
+
+    assert results
+    assert "dictionary" in results[0]["content"].lower()
+    assert results[0]["retrieval_method"] == "hybrid_bm25_tfidf_rrf_mmr"
+    assert results[0]["retrieval_score"] > 0
+
+
+def test_hybrid_retrieval_mmr_reduces_near_duplicate_results():
+    chunks = [
+        {"content": "Python dictionaries store key value pairs for fast lookup."},
+        {"content": "Python dictionaries store key value pairs and support lookup."},
+        {"content": "A relational database uses tables, rows, and SQL joins."},
+    ]
+
+    results = rank_document_chunks(chunks, "Python dictionary key value lookup", limit=2)
+
+    assert len(results) == 2
+    assert results[0]["content"] != results[1]["content"]
+
+
+def test_hybrid_retrieval_handles_empty_and_stopword_queries():
+    assert rank_document_chunks([], "python") == []
+    assert rank_document_chunks([{"content": "some content"}], "the and in") == []
+    assert tokenize("Python AND SQL") == ["python", "sql"]
+
+
+def test_include_all_preserves_order_for_summary_requests():
+    chunks = [{"content": "first"}, {"content": "second"}]
+    assert rank_document_chunks(chunks, "summary", limit=2, include_all=True) == chunks
