@@ -8,7 +8,7 @@ type DocumentChunkPreview = { id: number; page_number: number | null; structure?
 type DocumentPreview = { document_id: number; filename: string; file_type: string; offset: number; limit: number; chunks: DocumentChunkPreview[] };
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
-type GmailStatus = { connected: boolean; email: string | null };
+type GmailStatus = { connected: boolean; email: string | null; read_only?: boolean; needs_reconnect?: boolean };
 type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
 type GmailMessageDetail = GmailMessage & { body: string; account: string };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
@@ -169,7 +169,7 @@ export default function Home() {
       const res = await fetch("/api/integrations/gmail", {method:"DELETE",headers:{Authorization:"Bearer "+token}});
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Could not disconnect Gmail");
-      setGmailStatus({connected:false,email:null}); setGmailNotice("Gmail disconnected.");
+      setGmailStatus({connected:false,email:null,read_only:false,needs_reconnect:false}); setGmailNotice("Gmail disconnected.");
     } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not disconnect Gmail"); }
     finally { setGmailBusy(false); }
   }
@@ -692,12 +692,12 @@ export default function Home() {
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail inbox</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Read-only access: "+gmailStatus.email : "Connect Gmail to search and read your emails."}</div></div>
-            {gmailStatus.connected
+            <div><strong>Gmail inbox</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.needs_reconnect ? "Reconnect required: grant Astra read-only Gmail access." : gmailStatus.connected ? "Read-only access: "+gmailStatus.email : "Connect Gmail to search and read your emails."}</div></div>
+            {gmailStatus.connected && !gmailStatus.needs_reconnect
               ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
-              : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":"Connect Gmail"}</button>}
+              : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":gmailStatus.needs_reconnect?"Reconnect Gmail":"Connect Gmail"}</button>}
           </div>
-          {gmailStatus.connected && <>
+          {gmailStatus.connected && gmailStatus.read_only && <>
             <form onSubmit={searchGmail} style={{display:"flex",gap:8,marginTop:12}}>
               <input value={gmailQuery} onChange={e=>setGmailQuery(e.target.value)} aria-label="Gmail search query" placeholder="Gmail search (e.g. from:someone@example.com)" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
               <button type="submit" disabled={gmailBusy || !gmailQuery.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Searching...":"Search"}</button>
