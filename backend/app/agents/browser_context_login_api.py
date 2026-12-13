@@ -1,0 +1,173 @@
+"""Owner-scoped manual sign-in lifecycle for persistent Browserbase Contexts."""
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.browser_api import _context_fernet, _decrypt_context_id, _require_provider
+from app.agents.browserbase_live_login import BrowserbaseLiveLoginProvider
+from app.core.config import settings
+from app.db import get_db
+from app.dependencies import current_user
+from app.models import BrowserContextLoginLease, BrowserContextRecord, User
+
+router = APIRouter()
+LOGIN_SESSION_SECONDS = 300
+LIVE_VIEW_TTL_SECONDS = 240
+CONTEXT_SYNC_GRACE_SECONDS = 10
+
+
+def _provider() -> BrowserbaseLiveLoginProvider:
+    _require_provider()
+    return BrowserbaseLiveLoginProvider(settings.browserbase_api_key, settings.browserbase_project_id)
+
+
+def _encrypt(value: str) -> str:
+    return _context_fernet().encrypt(value.encode("utf-8")).decode("utf-8")
+
+
+def _decrypt_session_id(lease: BrowserContextLoginLease) -> str:
+    if not lease.encrypted_session_id:
+        raise HTTPException(status_code=503, detail="The active sign-in session is unavailable.")
+    try:
+        return _context_fernet().decrypt(lease.encrypted_session_id.encode("utf-8")).decode("utf-8")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The active sign-in session could not be decrypted.") from exc
+
+
+async def _owned_context(db: AsyncSession, context_id: int, user_id: int):
+    record = await db.scalar(
+        select(BrowserContextRecord)
+        .where(BrowserContextRecord.id == context_id, BrowserContextRecord.user_id == user_id)
+        .with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Browser Context not found.")
+    return record
+
+
+async def _lease_for_update(db: AsyncSession, context_id: int):
+    return await db.scalar(
+        select(BrowserContextLoginLease)
+        .where(BrowserContextLoginLease.context_id == context_id)
+        .with_for_update()
+    )
+
+
+@router.post("/contexts/{context_id}/login-session")
+async def start_manual_login_session(
+    context_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Open a short-lived Live View; credentials are entered by the user directly."""
+    _require_provider()
+    record = await _owned_context(db, context_id, user.id)
+    lease = await _lease_for_update(db, context_id)
+    now = datetime.now(timezone.utc)
+
+    if record.status == "syncing":
+        if lease is None or lease.sync_available_at is None or now < lease.sync_available_at:
+            raise HTTPException(status_code=409, detail="The saved login is syncing. Wait briefly before opening another session.")
+        record.status = "ready"
+        lease.sync_available_at = None
+        await db.commit()
+
+    if record.status == "authenticating" and lease and lease.expires_at and now >= lease.expires_at:
+        previous_session_id = _decrypt_session_id(lease)
+        record.status = "finishing"
+        await db.commit()
+        try:
+            await _provider().release_session(previous_session_id)
+        except Exception as exc:
+            record.status = "authenticating"
+            await db.commit()
+            raise HTTPException(status_code=502, detail="The expired sign-in session could not be safely closed.") from exc
+        lease.encrypted_session_id = None
+        lease.expires_at = None
+        lease.sync_available_at = datetime.now(timezone.utc) + timedelta(seconds=CONTEXT_SYNC_GRACE_SECONDS)
+        record.status = "syncing"
+        await db.commit()
+        raise HTTPException(status_code=409, detail="The previous sign-in session expired and was closed. Wait briefly for Context sync.")
+
+    if record.status != "ready":
+        raise HTTPException(status_code=409, detail="This Browser Context is already in use or is not ready.")
+    if lease and lease.encrypted_session_id:
+        raise HTTPException(status_code=409, detail="An active sign-in session already exists for this Context.")
+
+    if lease is None:
+        lease = BrowserContextLoginLease(context_id=context_id)
+        db.add(lease)
+    record.status = "starting"
+    await db.commit()
+
+    remote_session_id = None
+    try:
+        remote_context_id = _decrypt_context_id(record)
+        remote_session_id, live_view_url = await _provider().create_manual_login_session(
+            remote_context_id, record.hostname
+        )
+        lease.encrypted_session_id = _encrypt(remote_session_id)
+        lease.expires_at = datetime.now(timezone.utc) + timedelta(seconds=LOGIN_SESSION_SECONDS)
+        lease.sync_available_at = None
+        record.status = "authenticating"
+        await db.commit()
+    except Exception as exc:
+        if remote_session_id:
+            try:
+                await _provider().release_session(remote_session_id)
+            except Exception:
+                pass
+        lease.encrypted_session_id = None
+        lease.expires_at = None
+        record.status = "ready"
+        await db.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=502, detail="A secure manual sign-in session could not be created.") from exc
+
+    return {
+        "context_id": record.id,
+        "hostname": record.hostname,
+        "status": "authenticating",
+        "live_view_url": live_view_url,
+        "expires_in_seconds": LIVE_VIEW_TTL_SECONDS,
+        "instructions": "Complete sign-in yourself in the Live View. Do not share passwords or one-time codes with Astra.",
+    }
+
+
+@router.post("/contexts/{context_id}/login-session/finish")
+async def finish_manual_login_session(
+    context_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Release the user's Live View and place the Context into a sync cooldown."""
+    _require_provider()
+    record = await _owned_context(db, context_id, user.id)
+    lease = await _lease_for_update(db, context_id)
+    if record.status != "authenticating" or lease is None or not lease.encrypted_session_id:
+        raise HTTPException(status_code=409, detail="There is no active manual sign-in session to finish.")
+
+    remote_session_id = _decrypt_session_id(lease)
+    record.status = "finishing"
+    await db.commit()
+    try:
+        await _provider().release_session(remote_session_id)
+    except Exception as exc:
+        record.status = "authenticating"
+        await db.commit()
+        raise HTTPException(status_code=502, detail="The Live View could not be confirmed closed; the Context remains locked.") from exc
+
+    lease.encrypted_session_id = None
+    lease.expires_at = None
+    lease.sync_available_at = datetime.now(timezone.utc) + timedelta(seconds=CONTEXT_SYNC_GRACE_SECONDS)
+    record.status = "syncing"
+    await db.commit()
+    return {
+        "context_id": record.id,
+        "status": "syncing",
+        "retry_after_seconds": CONTEXT_SYNC_GRACE_SECONDS,
+        "message": "The Browserbase session was released. Wait for the saved login state to sync before reuse.",
+    }
