@@ -920,7 +920,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
     return "\n\n".join(excerpts), sources
 
 
-async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
+async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: str = ""):
     documents = await db.scalars(
         select(UserDocument)
         .where(UserDocument.user_id == user_id, UserDocument.file_type.in_(["csv", "xlsx"]))
@@ -928,8 +928,8 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
     )
     datasets = []
     for document in documents:
-        rows = await db.scalars(
-            select(DocumentChunk.content)
+        result = await db.execute(
+            select(DocumentChunk.content, DocumentChunk.structure)
             .where(
                 DocumentChunk.user_id == user_id,
                 DocumentChunk.document_id == document.id,
@@ -937,8 +937,8 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
             .order_by(DocumentChunk.id)
             .limit(5001)
         )
-        datasets.append((document.filename, list(rows)))
-    return build_csv_analysis_context(datasets)
+        datasets.append((document.filename, list(result.all())))
+    return build_csv_analysis_context(datasets, query=query)
 
 
 async def prepare_email_approval_from_agent(message: str, draft: str, user_id: int, db: AsyncSession):
@@ -1186,7 +1186,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         else:
             csv_context = ""
             if effective_agent == "data_analyst" or "data_analyst" in required_agents:
-                csv_context = await retrieve_csv_analysis_context(db, user.id)
+                csv_context = await retrieve_csv_analysis_context(db, user.id, payload.message)
                 if csv_context:
                     agent_message += (
                         "\n\nThe following descriptive statistics were computed deterministically from this user's uploaded CSV files. "
