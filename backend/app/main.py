@@ -62,15 +62,17 @@ def _ensure_agent_run_conversation_column(sync_connection):
         "ON agent_runs (conversation_id)"
     ))
 
-    source_columns = {
-        column["name"]
-        for column in inspect(sync_connection).get_columns("agent_run_document_sources")
-    }
-    if "retrieval_details" not in source_columns:
-        sync_connection.execute(text(
-            "ALTER TABLE agent_run_document_sources "
-            "ADD COLUMN retrieval_details JSON NOT NULL DEFAULT '[]'"
-        ))
+    source_inspector = inspect(sync_connection)
+    if source_inspector.has_table("agent_run_document_sources"):
+        source_columns = {
+            column["name"]
+            for column in source_inspector.get_columns("agent_run_document_sources")
+        }
+        if "retrieval_details" not in source_columns:
+            sync_connection.execute(text(
+                "ALTER TABLE agent_run_document_sources "
+                "ADD COLUMN retrieval_details JSON NOT NULL DEFAULT '[]'"
+            ))
 
 
 @asynccontextmanager
@@ -732,7 +734,10 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             entry["chunk_ids"].add(item.get("chunk_id"))
             if isinstance(item.get("page_number"), int):
                 entry["pages"].add(item["page_number"])
-            if len(entry["retrieval_details"]) < 20:
+            has_explanation = any(
+                key in item for key in ("retrieval_reason", "retrieval_method", "rerank_score")
+            )
+            if has_explanation and len(entry["retrieval_details"]) < 20:
                 entry["retrieval_details"].append({
                     "chunk_id": item.get("chunk_id"),
                     "page_number": item.get("page_number"),
@@ -767,7 +772,10 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         if item["page_number"] is not None:
             source["page_numbers"].add(item["page_number"])
         source["chunk_ids"].add(item["chunk_id"])
-        if len(source["retrieval_details"]) < 20:
+        has_explanation = any(
+            key in item for key in ("retrieval_reason", "retrieval_method", "rerank_score")
+        )
+        if has_explanation and len(source["retrieval_details"]) < 20:
             source["retrieval_details"].append({
                 "chunk_id": item.get("chunk_id"),
                 "page_number": item.get("page_number"),
@@ -793,17 +801,18 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             source += f", page {item['page_number']}"
         source += "]"
         excerpts.append(f"{source}\n{content}")
-    sources = [
-        {
+    sources = []
+    for item in source_map.values():
+        source = {
             "document_id": item["document_id"],
             "filename": item["filename"],
             "file_type": item["file_type"],
             "page_numbers": sorted(item["page_numbers"]),
             "chunk_count": len(item["chunk_ids"]),
-            "retrieval_details": item["retrieval_details"],
         }
-        for item in source_map.values()
-    ]
+        if item["retrieval_details"]:
+            source["retrieval_details"] = item["retrieval_details"]
+        sources.append(source)
     return "\n\n".join(excerpts), sources
 
 
