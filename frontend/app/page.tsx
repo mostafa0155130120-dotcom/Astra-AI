@@ -14,6 +14,7 @@ type BrowserActionKind = "navigate" | "snapshot" | "click" | "fill" | "select_op
 type BrowserActionDraft = { kind: BrowserActionKind; url?: string; selector?: string; value?: string };
 type BrowserApprovalItem = { approval_id: number; status: "pending" | "approved" | "rejected"; action: BrowserActionDraft };
 type BrowserRunResult = { provider: string; provider_session_id: string; status: string; actions: Array<{ kind: string; status: string; verified: boolean; origin: string | null; title: string | null; snapshot: string | null; note: string }>; note: string };
+type BrowserCookiePolicy = "reject_optional" | "accept_all" | "ask";
 type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
 type GmailMessageDetail = GmailMessage & { body: string; account: string };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
@@ -83,6 +84,7 @@ export default function Home() {
   const [browserBusy,setBrowserBusy] = useState(false);
   const [browserNotice,setBrowserNotice] = useState("");
   const [browserSelectedSessionId,setBrowserSelectedSessionId] = useState<number | "">("");
+  const [browserCookiePolicy,setBrowserCookiePolicy] = useState<BrowserCookiePolicy>("reject_optional");
   const [browserPlan,setBrowserPlan] = useState<BrowserActionDraft[]>([{kind:"navigate",url:"https://example.com"}]);
   const [browserApprovals,setBrowserApprovals] = useState<Record<number,BrowserApprovalItem>>({});
   const [browserRunResult,setBrowserRunResult] = useState<BrowserRunResult | null>(null);
@@ -350,6 +352,7 @@ export default function Home() {
           session_id:browserSelectedSessionId,
           actions:browserPlan.map(browserActionPayload),
           approvals,
+          cookie_policy:browserCookiePolicy,
         }),
       });
       const data = await readApiResponse<BrowserRunResult & {detail?:string}>(res);
@@ -816,6 +819,15 @@ export default function Home() {
               <option value="">Choose an approved website list</option>
               {browserSessions.filter(s=>s.status!=="closed").map(s=><option key={s.session_id} value={s.session_id}>#{s.session_id} · {s.allowed_domains.join(", ")} {s.can_execute?"(ready)":"(not configured)"}</option>)}
             </select>
+            <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:6,marginBottom:10}}>
+              <label htmlFor="browser-cookie-policy" style={{fontSize:12,color:"#ddd"}}>Cookie consent policy</label>
+              <select id="browser-cookie-policy" value={browserCookiePolicy} onChange={e=>setBrowserCookiePolicy(e.target.value as BrowserCookiePolicy)} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}}>
+                <option value="reject_optional">Reject optional cookies (recommended)</option>
+                <option value="ask">Ask me — never click automatically</option>
+                <option value="accept_all">Accept all cookies (my explicit choice)</option>
+              </select>
+              <p style={{fontSize:11,color:"#aaa6c2",margin:"0 0 3px"}}>Guest mode is normal: cookie consent does not require a website account. Astra will reject optional cookies when a clear button exists; it will never silently choose Accept all.</p>
+            </div>
             <div style={{display:"grid",gap:8}}>
               {browserPlan.map((action,index)=><div key={index} style={{padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625"}}>
                 <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
