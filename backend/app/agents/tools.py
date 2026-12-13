@@ -151,11 +151,11 @@ def extract_task_items(text: str, limit: int = 10) -> list[str]:
     items = []
     seen = set()
     for line in (text or "").splitlines():
-        candidate = re.sub(r"^\\s*(?:(?:\\d{1,2}[.)])|[-*•])\\s+", "", line).strip()
+        candidate = re.sub(r"^\s*(?:(?:\d{1,2}[.)])|[-*•])\s+", "", line).strip()
         if candidate == line.strip():
-            candidate = re.sub(r"^\\s*task\\s+\\d+\\s*[:.)-]\\s*", "", line, flags=re.IGNORECASE).strip()
-        candidate = re.sub(r"^\\*\\*(.+?)\\*\\*$", r"\\1", candidate).strip(" \\t-*•")
-        candidate = re.sub(r"\\s+", " ", candidate)
+            candidate = re.sub(r"^\s*task\s+\d+\s*[:.)-]\s*", "", line, flags=re.IGNORECASE).strip()
+        candidate = re.sub(r"^\*\*(.+?)\*\*$", r"\1", candidate).strip(" \t-*•")
+        candidate = re.sub(r"\s+", " ", candidate)
         if not 5 <= len(candidate) <= 240:
             continue
         if candidate.endswith(":") or candidate.startswith("#"):
