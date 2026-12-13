@@ -916,8 +916,17 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
 
 @app.get("/conversations")
 async def conversations(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
-    rows = await db.scalars(select(Conversation).where(Conversation.user_id == user.id).order_by(Conversation.created_at.desc()))
-    return [{"id":c.id,"title":c.title,"created_at":c.created_at} for c in rows]
+    """Return the caller's 50 most recent conversations, newest first."""
+    rows = await db.scalars(
+        select(Conversation)
+        .where(Conversation.user_id == user.id)
+        .order_by(Conversation.created_at.desc(), Conversation.id.desc())
+        .limit(50)
+    )
+    return [
+        {"id": conversation.id, "title": conversation.title, "created_at": conversation.created_at}
+        for conversation in rows
+    ]
 
 @app.get("/conversations/{conversation_id}/messages")
 async def messages(conversation_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
