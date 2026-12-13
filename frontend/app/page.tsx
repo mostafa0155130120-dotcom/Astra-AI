@@ -246,6 +246,7 @@ export default function Home() {
   }
 
   const activeAgent = agents.find(a=>a.id===selectedAgent) ?? agents[0];
+  const latestAssistantMessage = [...messages].reverse().find(message=>message.role==="assistant");
 
   return <main className="shell">
     <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
@@ -262,7 +263,7 @@ export default function Home() {
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div></div>
+            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div>{selectedAgent==="email" && latestAssistantMessage && <button type="button" onClick={()=>{setGmailBody(latestAssistantMessage.content);setGmailNotice("Latest Email agent reply copied into the message body. Add a recipient and subject, then review before sending.");}} style={{marginTop:7,padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#c9c5df",fontSize:12}}>Use latest Email agent reply</button>}</div>
             {gmailStatus.connected
               ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
               : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":"Connect Gmail"}</button>}
