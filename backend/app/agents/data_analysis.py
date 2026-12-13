@@ -229,25 +229,28 @@ def _top_n_request(query: str) -> int | None:
 
 def _top_n_column(headers: list[str], query: str) -> int | None:
     normalized_query = _normalize_query(query)
+    ranking_clause = normalized_query
+    cue = re.search(r"\b(?:by|حسب)\b", normalized_query)
+    if cue:
+        ranking_clause = re.split(
+            r"\s+(?:where|when|حيث|اذا|إذا|with|filter)\s+",
+            normalized_query[cue.end():],
+            maxsplit=1,
+        )[0]
     matches = [
         (index, _normalize_query(header))
         for index, header in enumerate(headers)
         if _normalize_query(header)
-        and re.search(r"(?<!\w)" + re.escape(_normalize_query(header)) + r"(?!\w)", normalized_query)
+        and re.search(r"(?<!\w)" + re.escape(_normalize_query(header)) + r"(?!\w)", ranking_clause)
     ]
     if not matches:
-        return None
-    # Prefer the last named column after the ranking cue (e.g. "top 5 by score").
-    cue_positions = [
-        normalized_query.find(cue)
-        for cue in ("top", "highest", "largest", "best", "أعلى", "اعلى", "اكبر", "أكبر", "افضل", "أفضل")
-        if cue in normalized_query
-    ]
-    if cue_positions:
-        after = [item for item in matches if normalized_query.find(item[1]) > min(cue_positions)]
-        if after:
-            matches = after
-    return max(matches, key=lambda item: normalized_query.find(item[1]))[0]
+        matches = [
+            (index, _normalize_query(header))
+            for index, header in enumerate(headers)
+            if _normalize_query(header)
+            and re.search(r"(?<!\w)" + re.escape(_normalize_query(header)) + r"(?!\w)", normalized_query)
+        ]
+    return max(matches, key=lambda item: ranking_clause.find(item[1]))[0] if matches else None
 
 
 def answer_table_question(filename: str, rows: list[list[str]], query: str) -> str:
