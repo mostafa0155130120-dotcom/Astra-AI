@@ -23,7 +23,7 @@ This repository is a functional MVP foundation. The following status distinguish
 - RAG uses lexical retrieval, not vector embeddings or a hybrid vector search pipeline.
 - PDF extraction is text-only; scanned PDFs require OCR, which is not implemented.
 - CSV analysis is descriptive and bounded; it is not a general Python/pandas execution environment, SQL analyst, or charting engine.
-- Research is a general-purpose assistant and does not perform live web search.
+- Research performs keyless live text search through the open-source DDGS metasearch library; results are limited to five unverified snippets and can be unavailable due to provider rate limits or network restrictions.
 - Browser does not perform live page fetching or interactive browser automation.
 - Email can draft text but cannot connect to or send through Gmail.
 - Coding generates and explains code but does not execute untrusted code in a sandbox.
@@ -32,7 +32,7 @@ This repository is a functional MVP foundation. The following status distinguish
 ## Not implemented
 
 - Gmail OAuth, mailbox access, and sending with explicit user confirmation.
-- Secure browser automation, domain allowlists, and page extraction.
+- Secure browser automation, domain allowlists, and safe page extraction.
 - Isolated code execution sandbox.
 - Vector embeddings, vector database, hybrid retrieval, reranking, and robust citation evaluation.
 - XLSX ingestion and advanced data-analysis execution.
