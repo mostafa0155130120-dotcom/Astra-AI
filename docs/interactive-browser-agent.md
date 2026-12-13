@@ -51,13 +51,14 @@ The adapter:
 - Requires each state-changing action index to be backed by an approval already consumed by the authenticated API.
 - Does not expose arbitrary JavaScript, file transfers, downloads, or browser debugging endpoints.
 
-The current adapter executes a complete bounded action sequence within one ephemeral run. It does not persist cookies or login state between runs. That is intentional for the first release: persistent browser identity needs a separate explicit opt-in, data deletion lifecycle, and retention review before it is enabled. The adapter is not yet wired to public API routes or the chat graph.
+The adapter executes a complete bounded action sequence within one ephemeral run. It does not persist cookies or login state between runs. The authenticated API now exposes action-approval creation, approval confirmation, and run execution routes. Sensitive field values are not stored in the approvals table: only a keyed action digest, session owner, and session reference are persisted. The approval is atomically consumed before the external browser run, preventing replay if the provider fails. The frontend approval flow and chat-graph integration are still pending.
 
 ## Not implemented yet
 
-- No live browser provider, persistent remote browser session, frontend approval UI, or interactive action endpoint is enabled. The current session endpoints persist only owner-scoped configuration records.
-- No browser cookies or authenticated state are imported from the user's local Chrome profile.
-- No changes are made to Production. Next: add authenticated, persisted session and approval APIs with a mock provider, then compare remote provider options and network egress controls before enabling real automation.
+- The Browserbase adapter and authenticated approval/run endpoints are implemented, but live execution remains disabled by default until server-side Browserbase credentials and the explicit feature flag are configured.
+- The frontend approval/execute flow and chat-graph tool integration are not yet enabled.
+- Browser sessions are ephemeral per run; no browser cookies or authenticated state are imported from the user's local Chrome profile or persisted between runs.
+- No changes are made to Production. Next: add the frontend approval flow, integrate the Browser Agent with the authenticated run endpoint, and verify live execution against a harmless test domain before enabling broader use.
 
 ## References
 
