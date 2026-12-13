@@ -88,6 +88,19 @@ class DocumentChunk(Base):
     content: Mapped[str] = mapped_column(Text)
 
 
+class RAGDocumentUse(Base):
+    __tablename__ = "rag_document_uses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    agent_run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    file_type: Mapped[str] = mapped_column(String(20))
+    chunks_used: Mapped[int] = mapped_column(Integer, default=0)
+    page_numbers: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
 class AgentRunDocumentSource(Base):
     __tablename__ = "agent_run_document_sources"
     id: Mapped[int] = mapped_column(primary_key=True)
