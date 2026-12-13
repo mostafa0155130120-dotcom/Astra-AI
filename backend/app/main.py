@@ -11,7 +11,7 @@ from app.dependencies import current_user
 from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
-from app.agents.tools import execute_native_agent, should_persist_task_plan
+from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
 from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.data_analysis import build_csv_analysis_context
@@ -373,9 +373,26 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             workflow_status = result.get("workflow_status", "completed")
             quality_checks = result.get("quality_checks", quality_checks)
             task_items = result.get("task_items", [])
-            if "task" in agents_used and should_persist_task_plan(payload.message):
+            task_step_completed = (
+                "task" in agents_used
+                and (
+                    not workflow_trace
+                    or any(
+                        item.get("agent") == "task" and item.get("status") == "completed"
+                        for item in workflow_trace
+                    )
+                )
+            )
+            if task_step_completed and should_persist_task_plan(payload.message):
+                # Serialize task creation per user on PostgreSQL so concurrent identical
+                # chat requests cannot both pass the duplicate check.
+                await db.scalar(select(User).where(User.id == user.id).with_for_update())
+                existing_descriptions = list(await db.scalars(
+                    select(Task.description).where(Task.user_id == user.id)
+                ))
+                new_task_items = filter_new_task_items(task_items[:10], existing_descriptions)
                 created = []
-                for description in task_items[:10]:
+                for description in new_task_items:
                     item = Task(user_id=user.id, description=description, priority=3)
                     db.add(item)
                     created.append(item)
@@ -392,10 +409,13 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     answer += "\n\nSaved to your task list automatically:\n" + "\n".join(
                         f"• #{item.id} — {item.description}" for item in created
                     )
+                elif task_items:
+                    task_creation = {"status": "already_exists", "created_count": 0, "tasks": []}
+                    answer += "\n\nThese tasks are already in your task list, so I didn't add duplicates."
                 else:
                     task_creation = {"status": "no_tasks_extracted", "created_count": 0, "tasks": []}
                     answer += "\n\nI couldn't safely extract structured tasks to save, so nothing was added to your task list."
-        run.status = "completed"
+        run.status = workflow_status if workflow_status in {"partial", "failed"} else "completed"
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
