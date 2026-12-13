@@ -20,14 +20,14 @@ The agents have distinct instructions and tool paths, but share a LangGraph supe
 - Responsive Next.js chat interface, account registration/sign-in, guest workspaces, and same-origin API proxy.
 - FastAPI bearer-token authentication and user-scoped conversations.
 - SQLAlchemy async models backed by PostgreSQL.
-- Document upload and hybrid sparse lexical retrieval (BM25, TF-IDF, reciprocal-rank fusion, and MMR); this is not dense-vector retrieval.
+- Document upload with optional Gemini dense embeddings, hybrid BM25/TF-IDF/dense reciprocal-rank fusion, explainable reranking, and MMR. If embeddings are unavailable, retrieval falls back to the lexical hybrid path.
 - Per-user Gmail OAuth connection, encrypted refresh-token storage, status/disconnect, and explicit user-confirmed sending. Gmail requires owner-configured Google OAuth credentials.
 - GitHub Actions CI, Docker Compose, and a Render Blueprint starter.
 
 ## Quick start
 
 1. Copy .env.example to .env and set a long random SECRET_KEY.
-2. Set GOOGLE_API_KEY to enable Gemini responses.
+2. Set GOOGLE_API_KEY to enable Gemini responses and optional dense document embeddings. Embeddings use GEMINI_EMBEDDING_MODEL (default gemini-embedding-001) and GEMINI_EMBEDDING_DIMENSIONS (default 768).
 3. Start services: docker compose up --build.
 4. Open the web app at http://localhost:3000 and API docs at http://localhost:8000/docs.
 
@@ -37,7 +37,7 @@ For local development without Docker, install backend/requirements.txt, run the 
 
 Astra is an evolving MVP, not yet a production-ready general-purpose autonomous agent platform.
 
-- RAG uses sparse lexical hybrid retrieval, not neural embeddings or a vector database. Scanned PDFs need OCR.
+- Dense retrieval uses Gemini embeddings stored as JSON vectors in PostgreSQL and currently scans a bounded set of the authenticated user's chunks; it is suitable for the MVP, not a large-scale vector index. Existing documents can be embedded in batches through POST /documents/embeddings/backfill. If embedding configuration/provider calls fail, Astra falls back to lexical hybrid retrieval. Scanned PDFs need OCR.
 - Data analysis is bounded deterministic profiling (up to 5,000 rows and 30 displayed columns), not arbitrary pandas/Python or SQL execution. XLSX ingestion and profiling cover every non-empty worksheet.
 - Research snippets are unverified leads and search availability depends on external providers.
 - Browser supports one static public page and does not automate a real browser.
