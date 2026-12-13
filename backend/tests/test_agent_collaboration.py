@@ -113,8 +113,8 @@ async def test_coordinator_stops_after_failed_dependency_and_reports_partial_tra
     assert result["agents_used"] == ["research"]
     assert result["workflow_status"] == "partial"
     assert result["workflow_trace"] == [
-        {"agent": "research", "status": "completed"},
-        {"agent": "task", "status": "failed"},
+        {"agent": "research", "status": "completed", "attempts": "1"},
+        {"agent": "task", "status": "failed", "attempts": "1", "retry_reason": "non_retryable_error"},
     ]
     assert "Partial result" in result["response"]
 
@@ -141,7 +141,12 @@ async def test_coordinator_times_out_a_specialist_and_does_not_claim_completion(
 
     assert result["agents_used"] == []
     assert result["workflow_status"] == "failed"
-    assert result["workflow_trace"] == [{"agent": "research", "status": "timed_out"}]
+    assert result["workflow_trace"] == [{
+        "agent": "research",
+        "status": "timed_out",
+        "attempts": "1",
+        "retry_reason": "timeout_not_retried",
+    }]
     assert "timed out" in result["response"]
 
 
@@ -292,3 +297,58 @@ async def test_coordinator_returns_structured_task_items_for_explicit_task_workf
         "Add focused regression tests.",
     ]
     assert result["agents_used"] == ["research", "task"]
+
+
+
+@pytest.mark.asyncio
+async def test_coordinator_retries_transient_connection_failure_once(monkeypatch):
+    calls = []
+
+    async def flaky_agent_node(state):
+        calls.append(state["agent"])
+        if len(calls) == 1:
+            raise ConnectionError("temporary upstream connection failure")
+        return {"response": "Research result after reconnect."}
+
+    async def fake_generate_text(prompt):
+        assert "attempts=2" in prompt
+        return "Completed after one safe retry."
+
+    monkeypatch.setattr(graph_module, "agent_node", flaky_agent_node)
+    monkeypatch.setattr(graph_module, "generate_text", fake_generate_text)
+
+    result = await graph_module.coordinator_node({
+        "message": "Research the latest AI agent trends and create an action plan",
+    })
+
+    assert calls == ["research", "research", "task"]
+    assert result["workflow_trace"][0] == {
+        "agent": "research",
+        "status": "completed",
+        "attempts": "2",
+        "retry_reason": "transient_connection_error",
+    }
+
+
+@pytest.mark.asyncio
+async def test_coordinator_does_not_retry_permanent_agent_errors(monkeypatch):
+    calls = []
+
+    async def broken_agent_node(state):
+        calls.append(state["agent"])
+        raise ValueError("invalid specialist input")
+
+    monkeypatch.setattr(graph_module, "agent_node", broken_agent_node)
+
+    result = await graph_module.coordinator_node({
+        "message": "Research the latest AI agent trends and create an action plan",
+    })
+
+    assert calls == ["research"]
+    assert result["workflow_trace"] == [{
+        "agent": "research",
+        "status": "failed",
+        "attempts": "1",
+        "retry_reason": "non_retryable_error",
+    }]
+    assert result["workflow_status"] == "failed"
