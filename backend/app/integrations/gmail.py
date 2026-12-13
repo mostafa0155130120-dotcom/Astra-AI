@@ -150,7 +150,7 @@ def gmail_search_query(user_message: str) -> str:
 def is_gmail_read_request(message: str) -> bool:
     lowered = " ".join((message or "").lower().split())
     phrases = (
-        "check my email", "check my emails", "check my mail", "check inbox", "read my email",
+        "check my email", "check my emails", "check my mail", "check inbox", "check my inbox", "read my email",
         "read my emails", "search my gmail", "search my inbox", "look at my email",
         "اتشيك على الميل", "اتشيك للميل", "شيك على الميل", "شيكلي على الميل",
         "افحص البريد", "افتح الايميل", "افتح الإيميل", "اقرا الايميلات", "اقرأ الإيميلات",
