@@ -16,10 +16,10 @@ Astra is split into a Next.js web client and a FastAPI API. The web client calls
 
 - Research uses search snippets as leads, not verified page contents.
 - Coding parses supplied Python snippets statically; it never executes untrusted code.
-- RAG retrieves only the authenticated user's uploaded document chunks and supplies source labels.
+- RAG retrieves only the authenticated user's uploaded document chunks and supplies source labels. PDF, DOCX, TXT, CSV, and XLSX uploads are supported; XLSX currently ingests only the active worksheet.
 - Task and Memory database queries are scoped to the authenticated user.
-- Email drafts messages but has no Gmail OAuth or send capability.
-- Data Analyst uses bounded deterministic CSV statistics rather than arbitrary code execution.
+- Email drafts messages. When Gmail OAuth is configured, a user can connect an account and send from the explicit confirmation form. Refresh tokens are encrypted at rest; the integration requests gmail.send and basic OpenID/email identity scopes only.
+- Data Analyst uses bounded deterministic CSV/XLSX profiling rather than arbitrary code execution; XLSX analysis is limited to the active worksheet.
 - Browser fetches one public static page in read-only mode with SSRF protections.
 
-The eight specialists share a supervisor, common node implementation, and model adapter. They are distinct workflows, not separate model deployments. Gmail, browser automation, sandboxed code execution, vector retrieval, background execution, and approval workflows require additional infrastructure and authorization before they can be enabled.
+The eight specialists share a supervisor, common node implementation, and model adapter. They are distinct workflows, not separate model deployments. Gmail mailbox reading, browser automation, sandboxed code execution, dense vector retrieval, background execution, and approval workflows require additional infrastructure and authorization before they can be enabled.
