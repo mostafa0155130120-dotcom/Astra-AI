@@ -33,7 +33,8 @@ class FakeDb:
             self.item.id = 41
 
     async def refresh(self, item):
-        item.id = 41
+        if getattr(item, "id", None) is None:
+            item.id = 41
 
     async def scalar(self, statement):
         return self.existing_task
