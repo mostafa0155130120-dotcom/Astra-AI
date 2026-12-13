@@ -65,8 +65,8 @@ _AGENT_KEYWORDS = {
     "browser": ["browse", "website", "webpage", "open this site", "تصفح", "افتح الموقع", "اقرأ الرابط", "لخص الصفحة"],
     "coding": ["python", "javascript", "typescript", "code", "debug", "error", "traceback", "program", "كود", "برمجة", "خطأ", "ديباج"],
     "email": ["email", "gmail", "send mail", "draft mail", "ايميل", "إيميل", "بريد", "رسالة رسمية"],
-    "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
-    "rag": ["rag", "pdf", "document", "file", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
+    "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data analysis", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
+    "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
     "memory": ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
     "task": ["task", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
 }
@@ -77,18 +77,34 @@ def extract_url(message: str) -> str | None:
     return match.group(0).rstrip(".,;:!?،؛؟)]}") if match else None
 
 
+def _matches_intent(text: str, keyword: str) -> bool:
+    """Match English intent phrases as whole words; allow Arabic phrase containment."""
+    if any("\\u0600" <= char <= "\\u06FF" for char in keyword):
+        return keyword in text
+    return re.search(
+        rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])",
+        text,
+        re.IGNORECASE,
+    ) is not None
+
+
 def route(state: AstraState | str) -> str:
     raw_message = state if isinstance(state, str) else state.get("message", "")
-    text = raw_message.lower()
+    text = " ".join((raw_message or "").lower().split())
     if build_collaboration_plan(text):
         return "coordinator"
     if extract_url(text):
         return "browser"
-    # Action-oriented specialist intents take precedence over generic research terms.
-    priority = ["task", "memory", "email", "data_analyst", "coding", "rag", "browser", "research"]
-    for agent in priority:
-        if any(keyword in text for keyword in _AGENT_KEYWORDS[agent]):
-            return agent
+
+    # Score independent intent signals instead of letting incidental substrings win.
+    scores = {
+        agent: sum(1 for keyword in keywords if _matches_intent(text, keyword))
+        for agent, keywords in _AGENT_KEYWORDS.items()
+    }
+    priority = ["email", "memory", "task", "data_analyst", "coding", "rag", "browser", "research"]
+    best_score = max(scores.values(), default=0)
+    if best_score:
+        return next(agent for agent in priority if scores.get(agent, 0) == best_score)
     return "research"
 
 
