@@ -359,6 +359,9 @@ export default function Home() {
     setError("");
     setToolHistory(null);
     setToolHistoryNotice("");
+    setMessages([]);
+    setConversationRuns([]);
+    setSelectedRunId(undefined);
     try {
       const headers = { Authorization: "Bearer " + token };
       const [messagesRes, runsRes] = await Promise.all([
@@ -405,7 +408,7 @@ export default function Home() {
   }
 
   async function send(e: FormEvent) {
-    e.preventDefault(); if(!input.trim() || busy) return;
+    e.preventDefault(); if(!input.trim() || busy || loadingConversationId !== null) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
@@ -563,7 +566,7 @@ export default function Home() {
             {Object.keys(item.details || {}).length > 0 && <div className="tool-history-details">{Object.entries(item.details).map(([key,value]) => <span key={key}>{key}: {String(value ?? "—")}</span>)}</div>}
           </li>)}</ol>}
         </section>}
-        <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || !input.trim()}>{busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
+        <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || loadingConversationId !== null || !input.trim()}>{loadingConversationId!==null?"Loading…":busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
         </>}
         {error&&<div className="error" dir="auto">{error}</div>}
       </section>
