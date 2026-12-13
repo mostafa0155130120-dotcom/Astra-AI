@@ -220,7 +220,7 @@ def should_persist_task_plan(message: str) -> bool:
         r"\bsave\s+these\s+tasks?\b",
         r"\badd\s+them\s+to\s+my\s+tasks?\b",
         r"\bmake\s+tasks?\s+from\b",
-        r"(?:حول|حوّل|حولوا|حوّلوا)\s+(?:النتائج|النتايج|ها)\s+(?:إلى\s+)?(?:مهام|تاسكات)",
+        r"(?:حول|حوّل|حولوا|حوّلوا)\s+(?:النتائج|النتايج|ها)\s+(?:(?:إلى|الى)\s+|ل)?(?:المهام|مهام|تاسكات)",
         r"(?:سجل|ضيف|أضف|اضف|اعمل)\s+(?:لي\s+)?(?:المهام|مهام|تاسكات)",
     )
     return any(re.search(pattern, text, re.IGNORECASE) for pattern in explicit_patterns)
