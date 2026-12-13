@@ -131,3 +131,39 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
         return heading + "\n" + "\n".join(f"• #{item.id} [{item.category}] {item.content}" for item in matches[:10])
 
     return None
+
+
+def should_persist_task_plan(message: str) -> bool:
+    """Persist generated workflow tasks only when the user explicitly asks to create/save tasks."""
+    text = " ".join((message or "").lower().split())
+    explicit_phrases = (
+        "create tasks", "add tasks", "turn findings into tasks",
+        "turn the findings into tasks", "convert findings into tasks",
+        "save these tasks", "add them to my tasks", "make tasks from",
+        "حول النتائج لمهام", "حوّل النتائج لمهام", "حوّلها لمهام",
+        "سجل المهام", "ضيف المهام", "أضف المهام", "اعمل مهام",
+    )
+    return any(phrase in text for phrase in explicit_phrases)
+
+
+def extract_task_items(text: str, limit: int = 10) -> list[str]:
+    """Extract concise numbered or bulleted action items from a specialist plan."""
+    items = []
+    seen = set()
+    for line in (text or "").splitlines():
+        candidate = re.sub(r"^\\s*(?:(?:\\d{1,2}[.)])|[-*•])\\s+", "", line).strip()
+        if candidate == line.strip():
+            candidate = re.sub(r"^\\s*task\\s+\\d+\\s*[:.)-]\\s*", "", line, flags=re.IGNORECASE).strip()
+        candidate = re.sub(r"^\\*\\*(.+?)\\*\\*$", r"\\1", candidate).strip(" \\t-*•")
+        candidate = re.sub(r"\\s+", " ", candidate)
+        if not 5 <= len(candidate) <= 240:
+            continue
+        if candidate.endswith(":") or candidate.startswith("#"):
+            continue
+        key = candidate.casefold()
+        if key not in seen:
+            seen.add(key)
+            items.append(candidate)
+        if len(items) >= limit:
+            break
+    return items
