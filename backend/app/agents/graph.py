@@ -9,6 +9,11 @@ from app.agents.tools import extract_task_items
 import re
 from app.agents.language import detect_response_style
 
+
+def response_language(message: str) -> str:
+    """Backward-compatible language detector retained for existing callers."""
+    return detect_response_style(message)
+
 AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
 GRAPH_NODES = [*AGENTS, "coordinator"]
 
