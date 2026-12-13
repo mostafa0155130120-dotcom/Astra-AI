@@ -66,8 +66,8 @@ class _FakeResponse:
         self._payload = payload
         self.headers = type("Headers", (), {"get_content_charset": lambda self: "utf-8"})()
 
-    def getheader(self, name):
-        return self._content_type if name.lower() == "content-type" else None
+    def getheader(self, name, default=None):
+        return self._content_type if name.lower() == "content-type" else default
 
     def read(self, size):
         return self._payload[:size]
