@@ -6,7 +6,7 @@ A multi-agent AI assistant for students and knowledge workers. Astra combines a 
 
 - **Research:** live web discovery with source URLs and transparent search limitations.
 - **Coding:** programming help, debugging, and safe static Python snippet inspection (no arbitrary code execution).
-- **RAG / Knowledge:** user-uploaded PDF, DOCX, TXT, CSV, and XLSX retrieval with filename/page citations. XLSX ingestion currently reads the active worksheet only.
+- **RAG / Knowledge:** user-uploaded PDF, DOCX, TXT, CSV, and XLSX retrieval with filename/page citations. XLSX ingestion and profiling cover every non-empty worksheet.
 - **Task:** create, list, filter, complete, and delete workspace tasks; set priority when creating.
 - **Memory:** save, list, search, and delete user-scoped workspace memories.
 - **Email:** produce ready-to-send drafts; optionally connect a user's Gmail account and send only after explicit confirmation when OAuth is configured.
@@ -38,7 +38,7 @@ For local development without Docker, install backend/requirements.txt, run the 
 Astra is an evolving MVP, not yet a production-ready general-purpose autonomous agent platform.
 
 - RAG uses sparse lexical hybrid retrieval, not neural embeddings or a vector database. Scanned PDFs need OCR.
-- Data analysis is bounded deterministic profiling (up to 5,000 rows and 30 displayed columns), not arbitrary pandas/Python or SQL execution. XLSX currently reads only the active worksheet.
+- Data analysis is bounded deterministic profiling (up to 5,000 rows and 30 displayed columns), not arbitrary pandas/Python or SQL execution. XLSX ingestion and profiling cover every non-empty worksheet.
 - Research snippets are unverified leads and search availability depends on external providers.
 - Browser supports one static public page and does not automate a real browser.
 - Gmail requests only the gmail.send and basic OpenID/email scopes; it does not read the mailbox. Sending requires a connected account and explicit user confirmation. Google OAuth test users/verification and production credentials must be configured by the owner.
