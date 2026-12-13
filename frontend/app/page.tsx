@@ -11,7 +11,7 @@ type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
-type RunDocumentRetrievalDetail = { chunk_id: number | null; page_number: number | null; retrieval_score: number; rerank_score: number; retrieval_method: string; retrieval_reason: string; score_components: { bm25?: number; tfidf_cosine?: number; query_term_coverage?: number; exact_phrase_match?: boolean } };
+type RunDocumentRetrievalDetail = { chunk_id: number | null; page_number: number | null; retrieval_score: number; rerank_score: number; retrieval_method: string; retrieval_reason: string; score_components: { bm25?: number; tfidf_cosine?: number; dense_cosine?: number; query_term_coverage?: number; exact_phrase_match?: boolean } };
 type RunDocumentSource = { document_id: number | null; filename: string; file_type: string; page_numbers: number[]; chunk_count: number; retrieval_details?: RunDocumentRetrievalDetail[]; created_at: string };
 type RunDocumentSources = { run_id: number; documents: RunDocumentSource[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
@@ -66,6 +66,7 @@ export default function Home() {
   const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
+  const [embeddingBackfillBusy,setEmbeddingBackfillBusy] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
   const [documentSearch,setDocumentSearch] = useState("");
   const [documentSearchBusy,setDocumentSearchBusy] = useState(false);
@@ -262,6 +263,27 @@ export default function Home() {
     } finally {
       setUploading(false);
       e.target.value = "";
+    }
+  }
+
+  async function backfillDocumentEmbeddings() {
+    if (!token || embeddingBackfillBusy) return;
+    setEmbeddingBackfillBusy(true);
+    setDocumentNotice("");
+    try {
+      const res = await fetch("/api/documents/embeddings/backfill?batch_size=64", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{processed:number;remaining:number;embedding_model:string;detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not build the semantic index");
+      setDocumentNotice(data.remaining > 0
+        ? `تم إنشاء Embeddings لـ ${data.processed} مقطع. متبقي ${data.remaining}؛ اضغط مرة أخرى لاستكمال الفهرسة.`
+        : `اكتملت الفهرسة الدلالية. تمت معالجة ${data.processed} مقطع باستخدام ${data.embedding_model}.`);
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر إنشاء الفهرس الدلالي.");
+    } finally {
+      setEmbeddingBackfillBusy(false);
     }
   }
 
@@ -678,6 +700,7 @@ export default function Home() {
             <input type="file" accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={uploadDocument} disabled={uploading} />
           </label>
           <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
+          {documents.length>0 && <button type="button" className="summary-control" onClick={backfillDocumentEmbeddings} disabled={embeddingBackfillBusy}>{embeddingBackfillBusy ? "Building semantic index..." : "Build / update semantic index (64 chunks)"}</button>}
           <form onSubmit={searchDocuments} style={{display:"flex",gap:7,marginTop:10}}>
             <input value={documentSearch} onChange={e=>setDocumentSearch(e.target.value)} placeholder="Search inside your documents..." aria-label="Search document content" style={{minWidth:0,flex:1,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
             <button type="submit" disabled={documentSearchBusy || documentSearch.trim().length<2} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{documentSearchBusy ? "Searching..." : "Search"}</button>
