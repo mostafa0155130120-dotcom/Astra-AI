@@ -22,28 +22,6 @@ from docx import Document as DocxDocument
 
 logger = logging.getLogger(__name__)
 
-async def localize_native_response(user_message: str, action_result: str) -> str:
-    """Present deterministic task/memory results in the language used by the user."""
-    prompt = (
-        "You are Astra AI's response formatter. Rewrite the action result below in the "
-        "primary language used in the user's message. Detect that language yourself; "
-        "never default to Arabic. Keep the meaning exact, preserve every ID, number, "
-        "status, name, date, and user-provided text. Do not add facts, omit details, "
-        "or claim an action that the result does not confirm. Return only the final "
-        "user-facing response.\n\n"
-        f"User message:\n{user_message}\n\n"
-        f"Confirmed action result:\n{action_result}"
-    )
-    try:
-        localized = await generate_text(prompt)
-    except Exception:
-        logger.exception("Could not localize native agent response; returning confirmed action result")
-        return action_result
-    if localized.startswith("Astra AI is running, but no LLM provider key is configured"):
-        return action_result
-    return localized
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
@@ -209,7 +187,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
-            answer = await localize_native_response(payload.message, native_answer)
+            answer = native_answer
             run.agent = effective_agent
         else:
             if effective_agent in {"rag", "data_analyst"}:
