@@ -114,7 +114,13 @@ async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_d
 @app.get("/integrations/gmail/status")
 async def gmail_status(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
-    return {"connected": bool(connection), "email": connection.email if connection else None}
+    read_only_ready = bool(connection and "https://www.googleapis.com/auth/gmail.readonly" in (connection.scopes or ""))
+    return {
+        "connected": bool(connection),
+        "email": connection.email if connection else None,
+        "read_only": read_only_ready,
+        "needs_reconnect": bool(connection and not read_only_ready),
+    }
 
 
 
@@ -1277,7 +1283,9 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         agent_message += (
                             "\n\nGmail read failed with HTTP "
                             + str(gmail_error.status_code)
-                            + ". Tell the user mailbox access could not be completed; do not imply that messages were read."
+                            + " ("
+                            + str(gmail_error.detail)
+                            + "). Tell the user mailbox access could not be completed; do not imply that messages were read."
                         )
             memory_context = ""
             if effective_agent != "memory":
