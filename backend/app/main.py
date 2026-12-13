@@ -389,10 +389,10 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                             for item in created
                         ],
                     }
-                    answer += "\\n\\nI also saved these items to your task list automatically."
+                    answer += "\n\nI also saved these items to your task list automatically."
                 else:
                     task_creation = {"status": "no_tasks_extracted", "created_count": 0, "tasks": []}
-                    answer += "\\n\\nI couldn't safely extract structured tasks to save, so nothing was added to your task list."
+                    answer += "\n\nI couldn't safely extract structured tasks to save, so nothing was added to your task list."
         run.status = "completed"
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
