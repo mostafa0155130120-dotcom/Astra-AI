@@ -9,6 +9,8 @@ type DocumentPreview = { document_id: number; filename: string; file_type: strin
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
+type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
+type GmailMessageDetail = GmailMessage & { body: string; account: string };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
 type RunDocumentRetrievalDetail = { chunk_id: number | null; page_number: number | null; parent_chunk_ids?: number[]; parent_page_numbers?: number[]; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; retrieval_score: number; rerank_score: number; retrieval_method: string; retrieval_reason: string; score_components: { bm25?: number; tfidf_cosine?: number; dense_cosine?: number; query_term_coverage?: number; exact_phrase_match?: boolean } };
@@ -73,6 +75,9 @@ export default function Home() {
   const [gmailBusy,setGmailBusy] = useState(false);
   const [gmailNotice,setGmailNotice] = useState("");
   const [gmailApproval,setGmailApproval] = useState<GmailApproval | null>(null);
+  const [gmailQuery,setGmailQuery] = useState("in:inbox newer_than:14d");
+  const [gmailMessages,setGmailMessages] = useState<GmailMessage[]>([]);
+  const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);
 
   async function refreshConversations(accessToken: string, query = conversationSearch) {
     try {
@@ -167,6 +172,39 @@ export default function Home() {
       setGmailStatus({connected:false,email:null}); setGmailNotice("Gmail disconnected.");
     } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not disconnect Gmail"); }
     finally { setGmailBusy(false); }
+  }
+
+
+  async function searchGmail(e?: FormEvent) {
+    e?.preventDefault();
+    if (!token || !gmailStatus.connected) return;
+    setGmailBusy(true); setGmailNotice(""); setGmailSelectedMessage(null);
+    try {
+      const res = await fetch("/api/integrations/gmail/messages?q=" + encodeURIComponent(gmailQuery) + "&limit=10", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{messages:GmailMessage[];detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not search Gmail");
+      setGmailMessages(data.messages || []);
+      setGmailNotice((data.messages || []).length ? "Found " + data.messages.length + " messages." : "No matching emails found.");
+    } catch (err) {
+      setGmailNotice(err instanceof Error ? err.message : "Could not search Gmail");
+    } finally { setGmailBusy(false); }
+  }
+
+  async function openGmailMessage(messageId: string) {
+    if (!token) return;
+    setGmailBusy(true); setGmailNotice("");
+    try {
+      const res = await fetch("/api/integrations/gmail/messages/" + encodeURIComponent(messageId), {
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<GmailMessageDetail & {detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not open this email");
+      setGmailSelectedMessage(data);
+    } catch (err) {
+      setGmailNotice(err instanceof Error ? err.message : "Could not open this email");
+    } finally { setGmailBusy(false); }
   }
 
   async function sendGmail(e: FormEvent) {
@@ -654,29 +692,29 @@ export default function Home() {
         {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Gmail integration</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Connected: "+gmailStatus.email : "Connect Gmail to send emails from Astra after confirmation."}</div>{latestAssistantMessage && <button type="button" onClick={()=>{setGmailBody(latestAssistantMessage.content);setGmailNotice("Latest Astra reply copied into the email body. Add a recipient and subject, then review before sending.");}} style={{marginTop:7,padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#c9c5df",fontSize:12}}>Use latest Astra reply as email draft</button>}</div>
+            <div><strong>Gmail inbox</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>{gmailStatus.connected ? "Read-only access: "+gmailStatus.email : "Connect Gmail to search and read your emails."}</div></div>
             {gmailStatus.connected
               ? <button type="button" onClick={disconnectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>{gmailBusy?"Please wait...":"Disconnect"}</button>
               : <button type="button" onClick={connectGmail} disabled={gmailBusy} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Connecting...":"Connect Gmail"}</button>}
           </div>
-          {gmailStatus.connected && <form onSubmit={sendGmail} style={{display:"grid",gap:8,marginTop:12}}>
-            <input value={gmailTo} onChange={e=>setGmailTo(e.target.value)} placeholder="Recipient email(s), comma-separated" aria-label="Email recipients" type="text" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <input value={gmailSubject} onChange={e=>setGmailSubject(e.target.value)} placeholder="Subject" aria-label="Email subject" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <textarea value={gmailBody} onChange={e=>setGmailBody(e.target.value)} placeholder="Email body" aria-label="Email body" required rows={4} style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",resize:"vertical"}} />
-            <button type="submit" disabled={gmailBusy || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()} style={{justifySelf:"start",padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Please wait...":"Prepare email for approval"}</button>
-          </form>}
-          {gmailApproval && <div style={{display:"grid",gap:8,marginTop:12,padding:12,borderRadius:10,border:"1px solid #8175e8",background:"rgba(129,117,232,.08)"}}>
-            <strong>Review before sending</strong>
-            <div style={{fontSize:12,color:"#c9c5df"}}>From: {gmailStatus.email || "Connected Gmail"} · Approval expires in 30 minutes</div>
-            <div style={{fontSize:13,overflowWrap:"anywhere"}}><strong>To:</strong> {gmailApproval.to.join(", ")}</div>
-            <div style={{fontSize:13,overflowWrap:"anywhere"}}><strong>Subject:</strong> {gmailApproval.subject}</div>
-            <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit",fontSize:13,padding:10,borderRadius:8,background:"#171625",margin:0}}>{gmailApproval.body}</pre>
-            <div style={{fontSize:12,color:"#f0d99a"}}>Astra will send only this exact message after you approve. No approval means no email is sent.</div>
-            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-              <button type="button" onClick={approveGmail} disabled={gmailBusy} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Sending...":"Approve & Send"}</button>
-              <button type="button" onClick={rejectGmail} disabled={gmailBusy} style={{padding:"9px 14px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Reject</button>
+          {gmailStatus.connected && <>
+            <form onSubmit={searchGmail} style={{display:"flex",gap:8,marginTop:12}}>
+              <input value={gmailQuery} onChange={e=>setGmailQuery(e.target.value)} aria-label="Gmail search query" placeholder="Gmail search (e.g. from:someone@example.com)" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
+              <button type="submit" disabled={gmailBusy || !gmailQuery.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Searching...":"Search"}</button>
+            </form>
+            <div style={{display:"grid",gap:7,marginTop:10}}>
+              {gmailMessages.map(message=><button key={message.id} type="button" onClick={()=>openGmailMessage(message.id)} style={{textAlign:"left",padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"#eee",cursor:"pointer"}}>
+                <strong style={{display:"block",fontSize:13}}>{message.subject || "(no subject)"}</strong>
+                <span style={{display:"block",fontSize:11,color:"#aaa6c2",marginTop:3}}>{message.from} · {message.date}</span>
+                <span style={{display:"block",fontSize:12,color:"#c9c5df",marginTop:4}}>{message.snippet}</span>
+              </button>)}
             </div>
-          </div>}
+            {gmailSelectedMessage && <div style={{marginTop:12,padding:12,borderRadius:9,border:"1px solid #514b68",background:"#171625"}}>
+              <strong>{gmailSelectedMessage.subject}</strong>
+              <div style={{fontSize:12,color:"#aaa6c2",margin:"6px 0"}}>From: {gmailSelectedMessage.from} · {gmailSelectedMessage.date}</div>
+              <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit",fontSize:13,color:"#eee",margin:0}}>{gmailSelectedMessage.body || gmailSelectedMessage.snippet || "No readable message body."}</pre>
+            </div>}
+          </>}
           {gmailNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{gmailNotice}</p>}
         </section>
         <section className="documents-panel">
