@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection, Approval
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection, Approval, AgentToolExecution
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
@@ -619,6 +619,76 @@ async def _mark_agent_run_failed(db: AsyncSession, run_id: int, user_id: int) ->
     await db.commit()
 
 
+
+def _persist_tool_execution_logs(db: AsyncSession, user_id: int, run_id: int, trace: list[dict]) -> list[AgentToolExecution]:
+    """Stage privacy-minimized tool records in the same transaction as their local mutations."""
+    persisted = []
+    allowed_details = {"result_count", "approval_id"}
+    for item in trace:
+        tool = str(item.get("tool", ""))[:100]
+        operation = str(item.get("operation", ""))[:50]
+        status = str(item.get("status", ""))[:40]
+        if not tool or not operation or not status:
+            continue
+        details = {
+            key: item[key]
+            for key in allowed_details
+            if key in item and isinstance(item[key], (str, int, float, bool, type(None)))
+        }
+        row = AgentToolExecution(
+            user_id=user_id,
+            agent_run_id=run_id,
+            tool=tool,
+            operation=operation,
+            status=status,
+            verified=item.get("verified") is True,
+            attempts=max(1, min(int(item.get("attempts", 1)), 10)),
+            details=details,
+        )
+        db.add(row)
+        persisted.append(row)
+    return persisted
+
+
+@app.get("/agent-runs/{run_id}/tool-executions")
+async def get_agent_tool_executions(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    run = await db.scalar(
+        select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user.id)
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    rows = await db.scalars(
+        select(AgentToolExecution)
+        .where(
+            AgentToolExecution.agent_run_id == run_id,
+            AgentToolExecution.user_id == user.id,
+        )
+        .order_by(AgentToolExecution.created_at.asc(), AgentToolExecution.id.asc())
+        .limit(100)
+    )
+    return {
+        "run_id": run_id,
+        "status": run.status,
+        "tool_executions": [
+            {
+                "id": row.id,
+                "tool": row.tool,
+                "operation": row.operation,
+                "status": row.status,
+                "verified": row.verified,
+                "attempts": row.attempts,
+                "details": row.details or {},
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ],
+    }
+
+
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     if payload.conversation_id:
@@ -806,6 +876,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     answer += "\n\nConnect your Gmail account first. I have not created an approval or sent anything."
                 elif email_approval["status"] == "draft_unavailable":
                     answer += "\n\nI could not safely structure the draft for approval. Nothing was sent; please review and prepare it in the Gmail panel."
+        _persist_tool_execution_logs(db, user.id, run_id, tool_trace)
         run.status = workflow_status if workflow_status in {"partial", "failed"} else "completed"
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
