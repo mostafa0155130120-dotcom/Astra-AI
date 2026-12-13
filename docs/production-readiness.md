@@ -1,22 +1,38 @@
 # Production readiness
 
-This codebase is an MVP foundation. A successful container build or a green CI run does not establish production readiness.
+Astra AI is still an MVP. A successful build, green unit tests, or a healthy Preview deployment does not establish production readiness.
+
+## Current safeguards and known limitations
+
+- Authenticated API routes scope conversations, tasks, memories, documents, and retrieved chunks to the authenticated user.
+- Passwords are hashed with Argon2 and API access uses signed JWTs.
+- Uploaded files are limited to PDF, DOCX, TXT, and CSV, with a 10 MB request-file limit.
+- RAG retrieval is lexical and can miss paraphrases; citations identify uploaded filenames and PDF pages where available.
+- CSV analysis is deterministic descriptive statistics only. It does not execute arbitrary user-supplied code.
+- Research, Browser, Email, and Coding modes must not claim live integrations or external actions that are not configured.
+- Database tables are currently created at application startup with SQLAlchemy `create_all`; this is not a substitute for versioned migrations.
+- The guest-session endpoint can create accounts without a persistent abuse-control mechanism.
+- Access tokens do not yet have refresh, rotation, or revocation flows.
+- There is no full end-to-end security test suite, load test, or backup/restore drill.
 
 ## Required before real users
-1. Add Alembic migrations; do not rely on create_all at application startup.
-2. Review authentication lifecycle, token revocation/rotation, password reset, email verification, and brute-force protections.
-3. Add tenant/workspace authorization to every query and enforce it with tests.
-4. Add rate limits, request size limits, security headers, structured logs, tracing, and audit events.
-5. Implement the specialist tools behind explicit least-privilege permissions and approval gates for sensitive actions.
-6. Add durable job execution and graph checkpointing.
-7. Implement secure document storage, scanning, retrieval isolation, and citation provenance.
-8. Add backups, restore drills, dependency scanning, secret rotation, and incident response.
-9. Run integration, load, and security tests against production-like infrastructure.
-10. Verify current hosting limits, pricing, sleep behavior, persistent storage, and database durability before selecting a plan.
 
-## Known MVP limitations
-- The API currently creates database tables at startup rather than running migrations.
-- The agent roles share one generic LLM node.
-- The frontend currently supports login and chat only.
-- The deployment blueprint uses illustrative service hostnames and a free plan selection that must be reviewed in the hosting dashboard.
-- The default API key is optional, so the app can start but cannot generate model answers until configured.
+1. Add Alembic migrations and a tested schema rollout/rollback process.
+2. Review authentication lifecycle: email verification, password reset, refresh-token rotation/revocation, session management, and brute-force protections.
+3. Add robust rate limits and abuse controls to guest creation, authentication, uploads, and chat.
+4. Add request size limits at the hosting edge, secure headers, structured logs, tracing, and audit events.
+5. Add explicit least-privilege permissions and approval gates for sensitive external actions.
+6. Implement durable job execution, retries, cancellation, and LangGraph checkpointing.
+7. Add secure document storage, malware scanning, OCR where required, vector/hybrid retrieval, and citation-quality evaluation.
+8. Add a properly isolated sandbox before enabling arbitrary code execution or advanced data-analysis execution.
+9. Implement Gmail OAuth and send confirmation before enabling email actions.
+10. Add backups, restore drills, dependency scanning, secret rotation, and incident response.
+11. Run integration, load, and security tests against production-like infrastructure.
+12. Verify current hosting limits, pricing, sleep behavior, persistent storage, and database durability before selecting a plan.
+
+## Deployment policy
+
+- Develop and validate changes in Preview first.
+- Do not promote a deployment or merge a pull request until CI passes and the relevant Preview smoke tests pass.
+- Keep production environment variables and production domains unchanged during feature development.
+- Google Search grounding and other paid provider features must remain disabled until their billing impact is explicitly reviewed.
