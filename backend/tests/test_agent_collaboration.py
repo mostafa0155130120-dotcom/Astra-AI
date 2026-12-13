@@ -435,3 +435,40 @@ async def test_native_task_creation_is_flushed_verified_and_left_to_chat_transac
         "verified": True,
         "attempts": 1,
     }]
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Research this topic and create tasks",
+        "Please add tasks from these findings",
+        "Research this topic and turn findings into tasks",
+        "حوّل النتائج لمهام",
+        "اعمل مهام من النتائج",
+    ],
+)
+def test_task_persistence_accepts_affirmative_explicit_requests(message):
+    from app.agents.tools import should_persist_task_plan
+
+    assert should_persist_task_plan(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Research this topic but do not create tasks",
+        "I don't want you to create tasks from this",
+        "Never create tasks from these findings",
+        "Should I create tasks from this research?",
+        "Please don't turn findings into tasks",
+        "متعملش مهام من النتائج",
+        "مش عايزك تعمل مهام من البحث",
+        "هل أعمل مهام من النتائج؟",
+        "Research this topic and create an action plan",
+        "Summarize the findings",
+    ],
+)
+def test_task_persistence_rejects_negated_or_ambiguous_requests(message):
+    from app.agents.tools import should_persist_task_plan
+
+    assert not should_persist_task_plan(message)
+
