@@ -174,3 +174,52 @@ async def test_browser_approval_can_be_rejected_without_running_provider():
     assert approval.approved is False
     assert approval.action == "browser.action.rejected"
     assert db.commits == 1
+
+@pytest.mark.asyncio
+async def test_browser_planner_returns_validated_review_only_plan(monkeypatch):
+    monkeypatch.setattr(browser_api.settings, "google_api_key", "test-key")
+    async def fake_generate_text(prompt):
+        assert "example.com" in prompt
+        return '{"explanation":"Open the approved site and inspect it.","actions":[{"kind":"navigate","url":"https://example.com"},{"kind":"snapshot"}]}'
+    monkeypatch.setattr(browser_api, "generate_text", fake_generate_text)
+    session = SimpleNamespace(id=23, status="ready", allowed_domains=["example.com"], user_id=5)
+    result = await browser_api.create_browser_action_plan(
+        browser_api.BrowserPlanRequest(session_id=23, instruction="Open example.com and read the page"),
+        FakeDb([session]),
+        SimpleNamespace(id=5),
+    )
+    assert result["auto_execution"] is False
+    assert result["actions"] == [
+        {"kind":"navigate","url":"https://example.com"},
+        {"kind":"snapshot"},
+    ]
+    assert result["requires_approval_indexes"] == []
+
+
+@pytest.mark.asyncio
+async def test_browser_planner_rejects_actions_outside_user_allowlist(monkeypatch):
+    monkeypatch.setattr(browser_api.settings, "google_api_key", "test-key")
+    async def fake_generate_text(prompt):
+        return '{"explanation":"unsafe","actions":[{"kind":"navigate","url":"https://evil.example"}]}'
+    monkeypatch.setattr(browser_api, "generate_text", fake_generate_text)
+    session = SimpleNamespace(id=23, status="ready", allowed_domains=["example.com"], user_id=5)
+    with pytest.raises(HTTPException) as exc:
+        await browser_api.create_browser_action_plan(
+            browser_api.BrowserPlanRequest(session_id=23, instruction="Open the site"),
+            FakeDb([session]),
+            SimpleNamespace(id=5),
+        )
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_browser_planner_requires_server_side_ai_provider(monkeypatch):
+    monkeypatch.setattr(browser_api.settings, "google_api_key", None)
+    session = SimpleNamespace(id=23, status="ready", allowed_domains=["example.com"], user_id=5)
+    with pytest.raises(HTTPException) as exc:
+        await browser_api.create_browser_action_plan(
+            browser_api.BrowserPlanRequest(session_id=23, instruction="Open the site"),
+            FakeDb([session]),
+            SimpleNamespace(id=5),
+        )
+    assert exc.value.status_code == 503
