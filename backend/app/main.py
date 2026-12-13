@@ -123,10 +123,15 @@ async def create_browser_session(
     except (BrowserPolicyError, AttributeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    provider_ready = bool(
+        settings.browserbase_enabled
+        and settings.browserbase_api_key
+        and settings.browserbase_project_id
+    )
     session = BrowserSessionRecord(
         user_id=user.id,
         allowed_domains=normalized_domains,
-        status="provider_not_configured",
+        status="ready" if provider_ready else "provider_not_configured",
     )
     db.add(session)
     await db.commit()
@@ -135,8 +140,12 @@ async def create_browser_session(
         "session_id": session.id,
         "status": session.status,
         "allowed_domains": session.allowed_domains,
-        "can_execute": False,
-        "message": "Session settings saved. A remote browser provider is not configured, so no website has been opened and no actions can run yet.",
+        "can_execute": provider_ready,
+        "message": (
+            "Approved domains saved. Cloud browser runs are available after an action is explicitly approved."
+            if provider_ready
+            else "Session settings saved. A remote browser provider is not configured, so no website has been opened and no actions can run yet."
+        ),
     }
 
 
@@ -157,7 +166,12 @@ async def list_browser_sessions(
             "session_id": row.id,
             "status": row.status,
             "allowed_domains": row.allowed_domains or [],
-            "can_execute": False,
+            "can_execute": bool(
+                settings.browserbase_enabled
+                and settings.browserbase_api_key
+                and settings.browserbase_project_id
+                and row.status != "closed"
+            ),
             "created_at": row.created_at,
             "closed_at": row.closed_at,
         }
