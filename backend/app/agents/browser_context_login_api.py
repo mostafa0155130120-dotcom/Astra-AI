@@ -90,7 +90,10 @@ async def start_manual_login_session(
     now = datetime.now(timezone.utc)
 
     if record.status == "syncing":
-        if lease is None or lease.sync_available_at is None or now < lease.sync_available_at:
+        sync_available_at = lease.sync_available_at if lease is not None else None
+        if sync_available_at is not None and sync_available_at.tzinfo is None:
+            sync_available_at = sync_available_at.replace(tzinfo=timezone.utc)
+        if lease is None or sync_available_at is None or now < sync_available_at:
             raise HTTPException(status_code=409, detail="The saved login is syncing. Wait briefly before opening another session.")
         record.status = "ready"
         lease.sync_available_at = None
