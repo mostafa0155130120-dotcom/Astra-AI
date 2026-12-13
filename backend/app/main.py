@@ -972,11 +972,6 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: s
 
 async def prepare_email_approval_from_agent(message: str, draft: str, user_id: int, db: AsyncSession):
     """Turn an explicit send request into a pending action only when sending is enabled."""
-    if not settings.gmail_send_enabled:
-        return {"status": "sending_disabled"}
-    policy = get_tool_policy("gmail.send")
-    if policy is None or not policy.enabled or not policy.requires_approval:
-        return {"status": "approval_policy_unavailable"}
     lowered = " ".join((message or "").lower().split())
     send_phrases = (
         "send email", "send an email", "send this email", "send the email",
@@ -997,6 +992,11 @@ async def prepare_email_approval_from_agent(message: str, draft: str, user_id: i
     )))
     if not recipients:
         return {"status": "needs_recipient"}
+    if not settings.gmail_send_enabled:
+        return {"status": "sending_disabled"}
+    policy = get_tool_policy("gmail.send")
+    if policy is None or not policy.enabled or not policy.requires_approval:
+        return {"status": "approval_policy_unavailable"}
     connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user_id))
     if connection is None:
         return {"status": "gmail_not_connected"}
