@@ -38,3 +38,30 @@ def test_hybrid_retrieval_handles_empty_and_stopword_queries():
 def test_include_all_preserves_order_for_summary_requests():
     chunks = [{"content": "first"}, {"content": "second"}]
     assert rank_document_chunks(chunks, "summary", limit=2, include_all=True) == chunks
+
+
+def test_contextual_query_uses_recent_user_turns_for_followups():
+    from app.agents.retrieval import build_contextual_query
+
+    query = build_contextual_query(
+        "What are its disadvantages?",
+        [
+            {"role": "user", "content": "Explain retrieval augmented generation."},
+            {"role": "assistant", "content": "RAG combines retrieval and generation."},
+            {"role": "user", "content": "How does hybrid retrieval work?"},
+        ],
+    )
+    assert "Explain retrieval augmented generation" in query
+    assert "How does hybrid retrieval work" in query
+    assert query.endswith("What are its disadvantages?")
+
+
+def test_contextual_query_ignores_assistant_turns_and_bounds_input():
+    from app.agents.retrieval import build_contextual_query
+
+    query = build_contextual_query(
+        "follow up",
+        [{"role": "assistant", "content": "do not include this"}],
+    )
+    assert query == "follow up"
+    assert len(build_contextual_query("x" * 2000, [])) <= 1800
