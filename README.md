@@ -47,3 +47,13 @@ Astra is an evolving MVP, not yet a production-ready general-purpose autonomous 
 - Database schema changes are not yet managed by Alembic migrations; rate limiting, account recovery, monitoring, and backup/restore processes remain required.
 
 Read docs/implementation-status.md, docs/architecture.md, and docs/production-readiness.md before using Astra with real users. Never commit credentials; configure secrets in the hosting environment.
+
+
+### Structure-aware document intelligence
+
+- Preserve source page numbers and the nearest detected section heading when chunking extracted PDF and TXT text; DOCX heading styles are retained as section context.
+- Extract DOCX tables, CSV files, and each XLSX worksheet as labelled row-level chunks so column names remain attached to their values during retrieval.
+- Store compact chunk provenance (`kind`, `section`, and table row/column metadata) in an additive JSON column. Existing databases receive an idempotent startup migration; legacy chunks default to empty structure metadata.
+- Carry section/table provenance into document previews, search results, RAG context, and the per-run retrieval explanation without exposing embeddings.
+- Keep current file-size limits, authenticated owner filters, lexical fallback, and explicit scanned-PDF/OCR limitation.
+- Add focused tests for heading/page attribution, row-to-header preservation, and bounded paragraph splitting.
