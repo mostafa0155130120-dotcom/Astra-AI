@@ -15,4 +15,4 @@ def test_live_fetch_example_domain():
     assert result["url"] == "https://example.com/"
     assert result["title"]
     assert "Example Domain" in result["title"]
-    assert "illustrative examples" in result["text"].lower()
+    assert "documentation examples" in result["text"].lower()
