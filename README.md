@@ -1,15 +1,18 @@
 # Astra AI ✦
 
-A multi-agent AI assistant foundation for students and knowledge workers. Astra combines a Next.js interface, a FastAPI API, PostgreSQL persistence, and a LangGraph supervisor.
+A multi-agent AI assistant for students and knowledge workers. Astra combines a Next.js interface, a FastAPI API, PostgreSQL persistence, and a LangGraph supervisor.
 
 ## What is included
 
-- **Web app:** responsive Next.js chat interface and same-origin API proxy.
-- **API:** FastAPI registration/login, bearer-token authentication, conversations, messages, tasks, and personal memories.
-- **Agent orchestration:** LangGraph supervisor routing across Research, Coding, RAG, Task, Memory, Email, Data Analyst, and Browser roles.
-- **LLM provider:** optional Gemini integration through `GOOGLE_API_KEY`.
+- **Web app:** responsive Next.js chat interface, account registration/sign-in, guest workspaces, and a same-origin API proxy.
+- **API:** bearer-token authentication, conversations, messages, documents, tasks, and personal memories.
+- **Agent orchestration:** LangGraph supervisor with Research, Coding, RAG, Task, Memory, Email, Data Analyst, and Browser modes.
+- **Task and Memory agents:** database-backed create/list/complete task actions and save/list/search/delete memory actions, scoped to the signed-in user.
+- **Document knowledge:** upload text-based PDF, DOCX, TXT, and CSV files (10 MB max); lexical BM25-style retrieval returns filename/page source labels.
+- **Data Analyst:** deterministic CSV row counts, numeric descriptive statistics (mean, median, min, max), and categorical frequency summaries.
+- **LLM provider:** Gemini integration through `GOOGLE_API_KEY`.
 - **Persistence:** SQLAlchemy async models backed by PostgreSQL.
-- **Operations:** Docker Compose, container files, Render Blueprint, GitHub Actions CI, and a production-readiness checklist.
+- **Operations:** Docker Compose, Render Blueprint, GitHub Actions CI, and deployment-readiness documentation.
 
 ## Quick start
 
@@ -30,7 +33,7 @@ curl -X POST http://localhost:8000/auth/register \
   -d '{"email":"you@example.com","password":"a-long-unique-password"}'
 ```
 
-Use the returned access token in the frontend sign-in flow (or send it as `Authorization: Bearer <token>`).
+Use the returned access token in the frontend sign-in form (or send it as `Authorization: Bearer <token>`).
 
 ## Deployment
 
@@ -38,6 +41,14 @@ A starter Render Blueprint is provided in `render.yaml`. Review service names, r
 
 ## Important: MVP, not production-ready
 
-This repository is an initial working foundation, not a fully delivered production product. The agent roles currently share a generic LLM node. Gmail OAuth, actual browser automation, secure code execution, document ingestion/vector retrieval, specialist data analysis, durable background jobs, streaming, full tenant/workspace isolation, migrations, rate limiting, monitoring, and end-to-end security testing remain to be implemented.
+Astra now has working document upload/retrieval, bounded CSV analysis, and database-backed Task/Memory actions, but it is not a fully delivered production product.
+
+- RAG currently uses lexical retrieval, not vector embeddings or hybrid search.
+- Scanned PDFs need OCR; XLSX ingestion and advanced data-analysis execution are not implemented.
+- Research does not perform live web search, and Browser does not fetch pages or automate a browser.
+- Email drafts text only; Gmail OAuth and sending are not configured.
+- Coding does not execute arbitrary code in a sandbox.
+- Database schema changes are not yet managed by Alembic migrations.
+- Rate limiting, account recovery, refresh-token rotation, monitoring, backups, and end-to-end security testing remain required.
 
 Read [implementation status](docs/implementation-status.md), [architecture](docs/architecture.md), and [production readiness](docs/production-readiness.md) before using it with real users.

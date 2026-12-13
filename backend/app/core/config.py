@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/astra_ai"
     google_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     cors_origins: str = "http://localhost:3000"
 
     @property
