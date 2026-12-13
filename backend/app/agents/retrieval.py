@@ -2,7 +2,7 @@ import math
 import re
 from collections import Counter
 
-_TOKEN_PATTERN = re.compile(r"[\w\u0600-\u06FF]+", re.UNICODE)
+_TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
 _STOP_WORDS = {
     "the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "is", "are",
     "was", "were", "be", "with", "by", "from", "as", "at", "it", "this", "that",
