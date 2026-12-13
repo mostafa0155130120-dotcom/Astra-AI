@@ -10,9 +10,9 @@ def _looks_like_heading(line: str) -> bool:
     words = value.split()
     return (
         value.isupper()
-        or bool(re.match(r"^(?:chapter|section|part|appendix)\\s+[\\w.-]+", value, re.I))
+        or bool(re.match(r"^(?:chapter|section|part|appendix)\s+[\w.-]+", value, re.I))
         or (len(words) <= 10 and sum(word[:1].isupper() for word in words) >= max(1, len(words) - 1))
-        or bool(re.match(r"^\\d+(?:\\.\\d+){0,4}\\s+\\S", value))
+        or bool(re.match(r"^\d+(?:\\.\d+){0,4}\s+\\S", value))
     )
 
 
@@ -101,7 +101,7 @@ def chunk_document_pages(pages: list[tuple[int | None, str]], max_chars: int = 1
     """Split extracted page text on paragraph/heading boundaries with source page metadata."""
     blocks = []
     for page_number, page_text in pages:
-        for line in re.split(r"\\n+", page_text or ""):
+        for line in re.split(r"\n+", page_text or ""):
             value = " ".join(line.split()).strip()
             if not value:
                 continue
