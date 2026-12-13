@@ -194,6 +194,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
         return await agent_node({**state, "agent": fallback_agent})
 
     handoffs: list[tuple[str, str]] = []
+    research_sources: list[dict[str, str]] = []
     workflow_trace: list[dict[str, str]] = []
     handoff_context = ""
     for specialist in plan[:3]:
@@ -208,6 +209,8 @@ async def coordinator_node(state: AstraState) -> AstraState:
                 timeout=AGENT_TIMEOUT_SECONDS,
             )
             specialist_output = str(result.get("response", "")).strip()
+            if specialist == "research":
+                research_sources = result.get("research_sources", []) or []
             if not specialist_output:
                 raise RuntimeError("The specialist returned an empty response.")
             handoffs.append((specialist, specialist_output))
@@ -279,12 +282,44 @@ async def coordinator_node(state: AstraState) -> AstraState:
             "Review the completed outputs below:\n\n" + handoff_records
         )
         workflow_status = "partial"
+    quality_checks = validate_research_citations(response, research_sources)
+    if quality_checks["invalid_citations"] or quality_checks["unverified_urls"]:
+        warnings = []
+        if quality_checks["invalid_citations"]:
+            warnings.append("unmatched citation markers: " + ", ".join(quality_checks["invalid_citations"]))
+        if quality_checks["unverified_urls"]:
+            warnings.append("URLs not present in retrieved research sources: " + ", ".join(quality_checks["unverified_urls"]))
+        response += "\n\nSource verification warning: " + "; ".join(warnings) + ". These references were not verified against the retrieved source set."
     return {
         "response": response,
         "agent": "coordinator",
         "agents_used": agents_used,
         "workflow_trace": workflow_trace,
         "workflow_status": workflow_status,
+        "quality_checks": quality_checks,
+    }
+
+
+def validate_research_citations(response: str, sources: list[dict[str, str]]) -> dict:
+    """Check final research citations and URLs against the actual retrieved source records."""
+    source_ids = {f"S{index}" for index in range(1, len(sources) + 1)}
+    source_urls = {str(source.get("url", "")).rstrip(".,;:!?)]}") for source in sources if source.get("url")}
+    citations = set(re.findall(r"\[S(\d+)\]", response or "", re.IGNORECASE))
+    urls = set(re.findall(r"https?://\S+", response or "", re.IGNORECASE))
+    invalid_citations = sorted(
+        (f"[S{number}]" for number in citations if f"S{number}" not in source_ids),
+        key=lambda value: int(value[2:-1]),
+    )
+    unverified_urls = sorted(
+        (url.rstrip(".,;:!?)]}") for url in urls
+         if url.rstrip(".,;:!?)]}") not in source_urls)
+    )
+    return {
+        "status": "passed" if not invalid_citations and not unverified_urls else "warning",
+        "sources_checked": len(sources),
+        "citations_found": len(citations),
+        "invalid_citations": invalid_citations,
+        "unverified_urls": unverified_urls,
     }
 
 
@@ -330,7 +365,10 @@ async def agent_node(state: AstraState) -> AstraState:
         f"{search_context}{page_context}{code_context}"
     )
     response = await generate_text(prompt)
-    return {"response": response, "agent": agent}
+    result = {"response": response, "agent": agent}
+    if agent == "research":
+        result["research_sources"] = research_sources
+    return result
 
 
 def build_graph():
