@@ -607,6 +607,18 @@ async def prepare_email_approval_from_agent(message: str, draft: str, user_id: i
         "body": approval.payload["body"],
     }
 
+async def _mark_agent_run_failed(db: AsyncSession, run_id: int, user_id: int) -> None:
+    """Persist a terminal failure state after the chat transaction is rolled back."""
+    failed_run = await db.scalar(
+        select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user_id)
+    )
+    if failed_run is None:
+        return
+    failed_run.status = "failed"
+    failed_run.output_text = "Agent execution failed. See server logs for diagnostics."
+    await db.commit()
+
+
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     if payload.conversation_id:
@@ -635,6 +647,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     db.add(run)
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
     await db.commit()
+    run_id = run.id
     try:
         agent_message = payload.message
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
@@ -801,6 +814,11 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
+        try:
+            await _mark_agent_run_failed(db, run_id, user.id)
+        except Exception:
+            logger.exception("Could not persist terminal AgentRun failure state")
+            await db.rollback()
         raise HTTPException(status_code=502, detail="Agent execution failed")
 
 @app.get("/conversations")
