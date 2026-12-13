@@ -77,3 +77,64 @@ def test_legacy_serialized_csv_rows_remain_supported():
         ("legacy.csv", ['["student", "score"]', '["Ali", "10"]', '["Mona", "20"]'])
     ], query="sum score")
     assert "Result: 30" in report
+
+
+def test_filtered_aggregate_only_uses_matching_rows():
+    rows = [
+        ["City", "Score"],
+        ["Cairo", "10"],
+        ["Giza", "20"],
+        ["Cairo", "30"],
+    ]
+    report = answer_table_question("scores.csv", rows, "sum Score where City = Cairo")
+    assert "Result: 40" in report
+    assert "Valid numeric values: 2 of 2 rows" in report
+    assert "City = cairo" in report
+
+
+def test_numeric_comparison_filter_is_applied_before_average():
+    rows = [
+        ["City", "Score"],
+        ["Cairo", "10"],
+        ["Giza", "20"],
+        ["Cairo", "30"],
+    ]
+    report = answer_table_question("scores.csv", rows, "average Score where Score >= 20")
+    assert "Result: 25" in report
+    assert "Valid numeric values: 2 of 2 rows" in report
+
+
+def test_top_n_returns_ranked_rows_and_respects_explicit_filter():
+    rows = [
+        ["City", "Score"],
+        ["Cairo", "10"],
+        ["Giza", "40"],
+        ["Cairo", "30"],
+        ["Alex", "20"],
+    ]
+    report = answer_table_question("scores.csv", rows, "top 2 by Score where City = Cairo")
+    assert "Top 2 rows ranked by Score" in report
+    assert "Cairo | 30" in report
+    assert "Cairo | 10" in report
+    assert "Giza | 40" not in report
+
+
+def test_top_n_requires_an_explicit_numeric_ranking_column():
+    rows = [["City", "Score"], ["Cairo", "10"], ["Giza", "20"]]
+    report = answer_table_question("scores.csv", rows, "top 2")
+    assert "name the ranking column" in report
+
+
+def test_arabic_top_n_and_numeric_filter_are_supported():
+    rows = [
+        ["القسم", "الإيراد"],
+        ["مبيعات", "100"],
+        ["دعم", "50"],
+        ["مبيعات", "250"],
+    ]
+    report = answer_table_question(
+        "finance.csv", rows, "أعلى 2 حسب الإيراد حيث الإيراد >= 100"
+    )
+    assert "Top 2 rows ranked by الإيراد" in report
+    assert "مبيعات | 250" in report
+    assert "مبيعات | 100" in report
