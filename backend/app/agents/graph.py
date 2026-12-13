@@ -61,14 +61,14 @@ def build_collaboration_plan(message: str) -> list[str]:
     return []
 
 _AGENT_KEYWORDS = {
-    "research": ["research", "search web", "latest", "current", "news", "ابحث", "دور على", "اخر اخبار", "آخر أخبار", "مصادر", "بحث عن"],
+    "research": ["research", "search", "search web", "latest", "current", "news", "ابحث", "دور على", "اخر اخبار", "آخر أخبار", "مصادر", "بحث عن"],
     "browser": ["browse", "website", "webpage", "open this site", "تصفح", "افتح الموقع", "اقرأ الرابط", "لخص الصفحة"],
     "coding": ["python", "javascript", "typescript", "code", "debug", "error", "traceback", "program", "كود", "برمجة", "خطأ", "ديباج"],
     "email": ["email", "gmail", "send mail", "draft mail", "ايميل", "إيميل", "بريد", "رسالة رسمية"],
     "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data analysis", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
     "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
     "memory": ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
-    "task": ["task", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
+    "task": ["task", "tasks", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
 }
 
 
