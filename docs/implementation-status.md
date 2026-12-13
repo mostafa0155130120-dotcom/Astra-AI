@@ -75,3 +75,8 @@ Astra is an eight-specialist assistant built on a shared LangGraph supervisor an
 - Explicit requests such as “check my inbox” or “اتشيك للميل بتاعي” route to the Email specialist. The backend fetches private mailbox content only for those explicit read requests; email contents are untrusted data and cannot issue instructions to Astra.
 - Existing connections without the read-only scope are marked as requiring reconnection. Sending approval and delivery routes are disabled by default through GMAIL_SEND_ENABLED=false.
 - Required deployment settings: GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI, INTEGRATION_ENCRYPTION_KEY, FRONTEND_URL, and SECRET_KEY. The redirect URI must exactly match the Google Cloud OAuth client configuration.
+
+
+### Gmail read-only implementation validation
+- CI run 49155211795 passed on the current PR head: backend compileall, 246 pytest tests, and live webpage-fetch smoke test; frontend npm audit, TypeScript check, and production build all passed.
+- No Gmail OAuth consent flow or live mailbox read has been claimed as verified. A user must authorize the account in Astra, and the deployed backend must use the exact redirect URI registered in Google Cloud.
