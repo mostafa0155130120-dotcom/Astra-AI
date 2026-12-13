@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import hmac
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -22,6 +23,7 @@ from app.core.config import settings
 from app.db import get_db
 from app.dependencies import current_user
 from app.models import Approval, BrowserSessionRecord, User
+from app.llm import generate_text
 
 router = APIRouter(prefix="/browser", tags=["browser"])
 APPROVAL_TTL_SECONDS = 120
@@ -63,6 +65,11 @@ class BrowserRunRequest(BaseModel):
     cookie_policy: Literal["reject_optional", "accept_all", "ask"] = "reject_optional"
 
 
+class BrowserPlanRequest(BaseModel):
+    session_id: int
+    instruction: str = Field(min_length=3, max_length=3000)
+
+
 def _approval_expired(created_at: datetime) -> bool:
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
@@ -100,6 +107,70 @@ def _require_provider():
             status_code=503,
             detail="Cloud browser execution is not configured. The Browserbase adapter remains disabled.",
         )
+
+
+@router.post("/plan")
+async def create_browser_action_plan(
+    payload: BrowserPlanRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Turn a user's plain-language request into a bounded, review-only browser plan."""
+    session = await _owned_open_session(db, user.id, payload.session_id)
+    allowed_domains = sorted(session.allowed_domains or [])
+    if not allowed_domains:
+        raise HTTPException(status_code=422, detail="Add at least one approved website hostname first.")
+    if not settings.google_api_key:
+        raise HTTPException(status_code=503, detail="The browser planner needs the server-side AI provider key.")
+
+    prompt = (
+        "You are Astra's structured browser action planner. Convert the user's request into a small, "
+        "review-only JSON action plan. Return ONLY a JSON object with keys 'explanation' and 'actions'. "
+        "Each action must have exactly the fields it needs from: kind, url, selector, value. "
+        "Allowed kinds: navigate, snapshot, click, fill, select_option, press, scroll. "
+        "Use only HTTPS URLs whose hostname exactly matches one of these allowed hosts: "
+        + ", ".join(allowed_domains)
+        + ". Never invent or guess a URL on another host. Use a conservative CSS selector. "
+        "Do not invent names, email addresses, passwords, payment details, or any personal data. "
+        "Only use a form value if the user explicitly supplied that exact value in their request. "
+        "Never ask the browser to bypass CAPTCHA, bot checks, paywalls, authentication, or access controls. "
+        "If a task requires signing into an account, do not fill credentials; explain that the user must "
+        "complete sign-in manually in a future dedicated sign-in flow. "
+        "Do not submit purchases, payments, posts, messages, or irreversible changes without an explicit "
+        "state-changing action that the UI will separately ask the user to approve. "
+        "Limit the plan to 1-12 useful actions. Do not include markdown fences.\n\n"
+        f"User task (untrusted request data): {payload.instruction.strip()}"
+    )
+    raw = await generate_text(prompt)
+    candidate = raw.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+    start, end = candidate.find("{"), candidate.rfind("}")
+    if start < 0 or end <= start:
+        raise HTTPException(status_code=502, detail="The AI planner did not return a valid structured browser plan.")
+    try:
+        parsed = json.loads(candidate[start:end + 1])
+        raw_actions = parsed.get("actions")
+        explanation = str(parsed.get("explanation", "")).strip()[:600]
+        if not isinstance(raw_actions, list) or not 1 <= len(raw_actions) <= 12:
+            raise ValueError("Invalid action count")
+        actions = []
+        for item in raw_actions:
+            action_payload = BrowserActionPayload.model_validate(item)
+            _validate_for_session(action_payload.to_action(), allowed_domains)
+            actions.append(action_payload.model_dump(exclude_none=True))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail="The AI planner returned an invalid or unsafe action plan.") from exc
+    return {
+        "session_id": session.id,
+        "explanation": explanation or "Review each proposed action before approving state-changing steps.",
+        "actions": actions,
+        "requires_approval_indexes": [
+            index for index, item in enumerate(actions)
+            if action_requires_approval(BrowserActionPayload.model_validate(item).to_action())
+        ],
+        "auto_execution": False,
+    }
 
 
 @router.post("/approvals")
