@@ -18,7 +18,6 @@ type RunDocumentSource = { document_id: number | null; filename: string; file_ty
 type RunDocumentSources = { run_id: number; documents: RunDocumentSource[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
 type ConversationItem = { id: number; title: string; created_at: string };
-type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
 
 
 async function readApiResponse<T = any>(res: Response): Promise<T> {
@@ -69,12 +68,8 @@ export default function Home() {
   const [memories,setMemories] = useState<MemoryItem[]>([]);
   const [memoryDraft,setMemoryDraft] = useState("");
   const [gmailStatus,setGmailStatus] = useState<GmailStatus>({connected:false,email:null});
-  const [gmailTo,setGmailTo] = useState("");
-  const [gmailSubject,setGmailSubject] = useState("");
-  const [gmailBody,setGmailBody] = useState("");
   const [gmailBusy,setGmailBusy] = useState(false);
   const [gmailNotice,setGmailNotice] = useState("");
-  const [gmailApproval,setGmailApproval] = useState<GmailApproval | null>(null);
   const [gmailQuery,setGmailQuery] = useState("in:inbox newer_than:14d");
   const [gmailMessages,setGmailMessages] = useState<GmailMessage[]>([]);
   const [gmailSelectedMessage,setGmailSelectedMessage] = useState<GmailMessageDetail | null>(null);
@@ -95,22 +90,16 @@ export default function Home() {
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, tasksRes, memoriesRes, gmailRes, approvalsRes] = await Promise.all([
+    const [docsRes, tasksRes, memoriesRes, gmailRes] = await Promise.all([
       fetch("/api/documents", { headers }),
       fetch("/api/tasks", { headers }),
       fetch("/api/memories", { headers }),
       fetch("/api/integrations/gmail/status", { headers }),
-      fetch("/api/integrations/gmail/approvals", { headers }),
     ]);
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
     if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
     if (gmailRes.ok) setGmailStatus(await readApiResponse<GmailStatus>(gmailRes));
-    if (approvalsRes.ok) {
-      const pending = await readApiResponse<GmailApproval[]>(approvalsRes);
-      setGmailApproval(pending[0] || null);
-      if (pending.length) setGmailNotice("A pending email approval was restored. Review it before sending; it expires after 30 minutes.");
-    }
   }
 
   useEffect(() => {
@@ -205,54 +194,6 @@ export default function Home() {
     } catch (err) {
       setGmailNotice(err instanceof Error ? err.message : "Could not open this email");
     } finally { setGmailBusy(false); }
-  }
-
-  async function sendGmail(e: FormEvent) {
-    e.preventDefault();
-    if (!token || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()) return;
-    setGmailBusy(true); setGmailNotice(""); setGmailApproval(null);
-    try {
-      const res = await fetch("/api/integrations/gmail/approvals", {
-        method:"POST",
-        headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
-        body:JSON.stringify({to:gmailTo.split(",").map(value=>value.trim()).filter(Boolean),subject:gmailSubject,body:gmailBody})
-      });
-      const data = await readApiResponse<GmailApproval & {detail?:string}>(res);
-      if (!res.ok) throw new Error(data.detail || "Could not prepare email approval");
-      setGmailApproval(data);
-      setGmailNotice("Draft prepared. Review the exact recipients, subject, and message below before approving.");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not prepare email approval"); }
-    finally { setGmailBusy(false); }
-  }
-
-  async function approveGmail() {
-    if (!token || !gmailApproval) return;
-    setGmailBusy(true); setGmailNotice("");
-    try {
-      const res = await fetch("/api/integrations/gmail/approvals/" + gmailApproval.approval_id + "/approve", {
-        method:"POST", headers:{Authorization:"Bearer "+token}
-      });
-      const data = await readApiResponse<{status:string;detail?:string;message_id?:string}>(res);
-      if (!res.ok) throw new Error(data.detail || "Gmail could not confirm delivery");
-      setGmailNotice("Email sent and confirmed by Gmail. Message ID: " + (data.message_id || "confirmed"));
-      setGmailApproval(null); setGmailTo(""); setGmailSubject(""); setGmailBody("");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Email delivery could not be confirmed"); }
-    finally { setGmailBusy(false); }
-  }
-
-  async function rejectGmail() {
-    if (!token || !gmailApproval) return;
-    setGmailBusy(true); setGmailNotice("");
-    try {
-      const res = await fetch("/api/integrations/gmail/approvals/" + gmailApproval.approval_id + "/reject", {
-        method:"POST", headers:{Authorization:"Bearer "+token}
-      });
-      const data = await readApiResponse<{status:string;detail?:string}>(res);
-      if (!res.ok) throw new Error(data.detail || "Could not reject this email");
-      setGmailApproval(null);
-      setGmailNotice("Email rejected. Nothing was sent.");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not reject this email"); }
-    finally { setGmailBusy(false); }
   }
 
   async function authenticate(e: FormEvent) {
