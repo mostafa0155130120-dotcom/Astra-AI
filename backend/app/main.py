@@ -145,12 +145,21 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
             pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
         elif suffix == ".xlsx":
             workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
-            worksheet = workbook.active
-            rows = [[("" if value is None else str(value)) for value in row] for row in worksheet.iter_rows(values_only=True)]
-            workbook.close()
-            if not rows:
+            try:
+                for worksheet in workbook.worksheets:
+                    rows = [
+                        [("" if value is None else str(value)) for value in row]
+                        for row in worksheet.iter_rows(values_only=True)
+                    ]
+                    if any(any(str(value).strip() for value in row) for row in rows):
+                        tagged_rows = [["__ASTRA_WORKSHEET__", worksheet.title], *rows]
+                        pages.append((None, "\n".join(
+                            json.dumps(row, ensure_ascii=False) for row in tagged_rows
+                        )))
+            finally:
+                workbook.close()
+            if not pages:
                 raise HTTPException(status_code=400, detail="The XLSX workbook is empty.")
-            pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
         else:
             pages = [(None, raw.decode("utf-8-sig"))]
     except HTTPException:
@@ -230,7 +239,10 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
             try:
                 values = json.loads(content)
                 if isinstance(values, list):
-                    content = " | ".join(str(value) for value in values)
+                    if len(values) >= 2 and values[0] == "__ASTRA_WORKSHEET__":
+                        content = f"[Worksheet: {values[1]}]"
+                    else:
+                        content = " | ".join(str(value) for value in values)
             except (TypeError, ValueError):
                 pass
         source = f"[Source: {item['filename']}"
