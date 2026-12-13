@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,13 +8,14 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk
-from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection
+from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route
 from app.agents.tools import execute_native_agent
-from app.agents.retrieval import rank_document_chunks
+from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
+from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -22,6 +24,7 @@ import csv
 import json
 from pypdf import PdfReader
 from docx import Document as DocxDocument
+from openpyxl import load_workbook
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,40 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Authorization","Content-Type"])
+
+@app.post("/integrations/gmail/connect")
+async def gmail_connect(user: User = Depends(current_user)):
+    """Return a Google OAuth URL; the user must complete Google's consent screen."""
+    return {"authorization_url": build_authorization_url(user.id)}
+
+
+@app.get("/integrations/gmail/callback")
+async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_db)):
+    """OAuth redirect endpoint. The signed, expiring state binds the callback to its user."""
+    await complete_oauth(code, state, db)
+    return RedirectResponse(url=settings.frontend_url.rstrip('/') + '/?gmail=connected', status_code=303)
+
+
+@app.get("/integrations/gmail/status")
+async def gmail_status(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
+    return {"connected": bool(connection), "email": connection.email if connection else None}
+
+
+@app.delete("/integrations/gmail")
+async def gmail_disconnect(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
+    if connection:
+        await db.delete(connection)
+        await db.commit()
+    return {"disconnected": True}
+
+
+@app.post("/integrations/gmail/send")
+async def gmail_send(payload: GmailSendRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    # This endpoint is an explicit user action. Agent-generated text is never sent automatically.
+    return await send_gmail_message(user.id, [str(address) for address in payload.to], payload.subject, payload.body, db)
+
 
 @app.get("/health")
 async def health():
@@ -84,9 +121,9 @@ async def me(user: User = Depends(current_user)):
 async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     filename = Path(file.filename or "upload").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".pdf", ".txt", ".docx", ".csv"}:
-        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV")
-    raw = await file.read()
+    if suffix not in {".pdf", ".txt", ".docx", ".csv", ".xlsx"}:
+        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV, XLSX")
+    raw = await file.read(10 * 1024 * 1024 + 1)
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
     pages = []
@@ -106,6 +143,23 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
             if not rows:
                 raise HTTPException(status_code=400, detail="The CSV file is empty.")
             pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
+        elif suffix == ".xlsx":
+            workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+            try:
+                for worksheet in workbook.worksheets:
+                    rows = [
+                        [("" if value is None else str(value)) for value in row]
+                        for row in worksheet.iter_rows(values_only=True)
+                    ]
+                    if any(any(str(value).strip() for value in row) for row in rows):
+                        tagged_rows = [["__ASTRA_WORKSHEET__", worksheet.title], *rows]
+                        pages.append((None, "\n".join(
+                            json.dumps(row, ensure_ascii=False) for row in tagged_rows
+                        )))
+            finally:
+                workbook.close()
+            if not pages:
+                raise HTTPException(status_code=400, detail="The XLSX workbook is empty.")
         else:
             pages = [(None, raw.decode("utf-8-sig"))]
     except HTTPException:
@@ -114,7 +168,7 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
         raise HTTPException(status_code=400, detail="Could not read this file. Check that it is a valid, text-based document.")
     chunks = []
     for page_no, page_text in pages:
-        if suffix == ".csv":
+        if suffix in {".csv", ".xlsx"}:
             chunks.extend((page_no, row) for row in page_text.splitlines() if row.strip())
             continue
         cleaned = " ".join(page_text.split())
@@ -155,6 +209,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
         .join(UserDocument, DocumentChunk.document_id == UserDocument.id)
         .where(DocumentChunk.user_id == user_id, UserDocument.user_id == user_id)
         .order_by(DocumentChunk.document_id, DocumentChunk.id)
+        .limit(5000)
     )
     chunks = [
         {
@@ -181,11 +236,14 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
     excerpts = []
     for item in selected:
         content = item["content"]
-        if item["file_type"] == "csv":
+        if item["file_type"] in {"csv", "xlsx"}:
             try:
                 values = json.loads(content)
                 if isinstance(values, list):
-                    content = " | ".join(str(value) for value in values)
+                    if len(values) >= 2 and values[0] == "__ASTRA_WORKSHEET__":
+                        content = f"[Worksheet: {values[1]}]"
+                    else:
+                        content = " | ".join(str(value) for value in values)
             except (TypeError, ValueError):
                 pass
         source = f"[Source: {item['filename']}"
@@ -199,7 +257,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
 async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
     documents = await db.scalars(
         select(UserDocument)
-        .where(UserDocument.user_id == user_id, UserDocument.file_type == "csv")
+        .where(UserDocument.user_id == user_id, UserDocument.file_type.in_(["csv", "xlsx"]))
         .order_by(UserDocument.created_at.desc())
     )
     datasets = []
@@ -226,6 +284,20 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         conversation = Conversation(user_id=user.id, title=payload.message[:80])
         db.add(conversation)
         await db.flush()
+    history_rows = []
+    if payload.conversation_id:
+        previous_messages = await db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation.id)
+            .order_by(Message.id.desc())
+            .limit(12)
+        )
+        history_rows = [
+            {"role": item.role, "content": item.content}
+            for item in reversed(list(previous_messages))
+            if item.role in {"user", "assistant"}
+        ]
+
     run = AgentRun(user_id=user.id, agent="supervisor", status="running", input_text=payload.message)
     db.add(run)
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
@@ -248,7 +320,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         "Mention the dataset filename and explain any limitations.\n\n" + csv_context
                     )
             if effective_agent in {"rag", "data_analyst"}:
-                context = await retrieve_document_context(db, user.id, payload.message)
+                retrieval_query = build_contextual_query(payload.message, history_rows)
+                context = await retrieve_document_context(db, user.id, retrieval_query)
                 if context:
                     agent_message += (
                         "\n\nUse only the following retrieved excerpts from this user's uploaded files as supporting evidence. "
@@ -273,9 +346,9 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         )
                     else:
                         agent_message += (
-                            "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, or CSV file first."
+                            "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, CSV, or XLSX file first."
                         )
-            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent})
+            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"conversation_history":history_rows,"selected_agent":effective_agent})
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
         run.status = "completed"

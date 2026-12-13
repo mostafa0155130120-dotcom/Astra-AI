@@ -1,0 +1,58 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.agents.tools import execute_native_agent
+
+
+class FakeScalars:
+    def __init__(self, values):
+        self.values = values
+
+    def __iter__(self):
+        return iter(self.values)
+
+
+class FakeDb:
+    def __init__(self, item=None):
+        self.item = item
+        self.deleted = None
+        self.commits = 0
+
+    async def scalar(self, statement):
+        return self.item
+
+    async def delete(self, item):
+        self.deleted = item
+
+    async def commit(self):
+        self.commits += 1
+
+
+@pytest.mark.asyncio
+async def test_task_agent_deletes_task_by_id():
+    task = SimpleNamespace(id=12, user_id=5, description="Old task")
+    db = FakeDb(item=task)
+    response = await execute_native_agent("task", "delete task 12", 5, db)
+    assert db.deleted is task
+    assert db.commits == 1
+    assert "deleted" in response.lower()
+
+
+@pytest.mark.asyncio
+async def test_memory_agent_deletes_memory_by_id():
+    memory = SimpleNamespace(id=7, user_id=5, content="Old note")
+    db = FakeDb(item=memory)
+    response = await execute_native_agent("memory", "delete memory 7", 5, db)
+    assert db.deleted is memory
+    assert db.commits == 1
+    assert "deleted" in response.lower()
+
+
+@pytest.mark.asyncio
+async def test_task_delete_does_not_claim_success_when_id_is_missing():
+    db = FakeDb(item=None)
+    response = await execute_native_agent("task", "delete task 999", 5, db)
+    assert db.deleted is None
+    assert db.commits == 0
+    assert "could not find" in response.lower()

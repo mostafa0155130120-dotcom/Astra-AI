@@ -1,41 +1,45 @@
 # Implementation status
 
-This repository is a functional MVP foundation. The following status distinguishes working application features from integrations that are still placeholders.
+Astra is an eight-specialist assistant built on a shared LangGraph supervisor and Gemini adapter. Specialist workflows have distinct instructions and tool paths; they are not eight independent model deployments.
 
-## Implemented
+## Implemented specialist capabilities
+
+- **Research:** keyless live web search through DDGS, with source URLs, and explicit uncertainty when search is unavailable. Search snippets remain unverified leads.
+- **Coding:** programming explanations, debugging guidance, and safe static inspection of fenced Python snippets (syntax parsing, imports, functions/classes, and selected high-risk call patterns). User code is never executed.
+- **RAG / Knowledge:** authenticated document upload for text-based PDF, DOCX, TXT, CSV, and XLSX; chunk storage; hybrid sparse lexical retrieval (BM25, TF-IDF, reciprocal-rank fusion, and MMR); filename/page citations; untrusted-document prompt boundaries. XLSX ingestion and profiling cover every non-empty worksheet.
+- **Task:** workspace-scoped task creation, listing, pending/completed filtering, completion, deletion, and priority 1–5 on creation.
+- **Memory:** workspace-scoped memory save, list, keyword search, and deletion by ID.
+- **Email:** ready-to-send email drafting plus an optional per-user Gmail OAuth connection. Refresh tokens are encrypted at rest; status/disconnect and explicit user-confirmed send endpoints are implemented. The Gmail API scope is gmail.send plus basic OpenID/email identity; mailbox reading is not requested. Owner-provided Google OAuth credentials and consent-screen configuration are required.
+- **Data Analyst:** deterministic CSV and XLSX profiling (active worksheet for XLSX), with row/column counts, duplicate rows, missing values, numeric mean/median/population standard deviation/min/max, categorical frequency summaries, and pairwise Pearson correlations for aligned numeric observations.
+- **Browser:** safe read-only fetching of one public HTTP/HTTPS HTML or text page, with SSRF protections, source URL, bounded response/text, and untrusted-page handling.
+
+## Shared application capabilities
 
 - FastAPI service with health and database-readiness endpoints.
 - Registration, login, guest workspaces, Argon2 password hashing, and JWT bearer authentication.
-- User-scoped conversations and message history APIs.
-- Task CRUD basics: create, list, and complete tasks, including natural-language Task agent actions.
-- Persistent memories: save, list, search, and delete, including natural-language Memory agent actions.
-- Document upload for text-based PDF, DOCX, TXT, and CSV files (10 MB maximum).
-- Document chunk storage and lexical BM25-style retrieval with filename/page source labels.
-- CSV descriptive analysis with deterministic row counts, numeric mean/median/min/max, and categorical frequency summaries.
-- LangGraph supervisor with eight agent modes and response-language selection based on the latest user message.
-- Next.js interface with guest sessions, account sign-in/registration, document management, task controls, memory controls, and chat.
+- User-scoped conversations and message history APIs, with a bounded recent-turn context window passed to agent prompts and follow-up-aware document retrieval.
+- Next.js interface with guest sessions, account sign-in/registration, document management, task controls, memory controls, Gmail connect/disconnect/send controls, and chat.
 - Gemini text generation adapter.
 - GitHub Actions CI for backend tests and frontend type-check/build.
-- Preview deployments configured separately from production.
 
 ## Partial / limited
 
-- RAG uses lexical retrieval, not vector embeddings or a hybrid vector search pipeline.
-- PDF extraction is text-only; scanned PDFs require OCR, which is not implemented.
-- CSV analysis is descriptive and bounded; it is not a general Python/pandas execution environment, SQL analyst, or charting engine.
-- Research performs keyless live text search through the open-source DDGS metasearch library; results are limited to five unverified snippets and can be unavailable due to provider rate limits or network restrictions.
-- Browser can fetch one public HTTP/HTTPS HTML or text page in read-only mode. The fetcher rejects non-public IP destinations and credential URLs, pins the connection to a validated public IP, refuses redirects, accepts only standard HTTP/HTTPS ports, and applies connection/time/response/text limits. It does not run JavaScript or automate a browser.
-- Email can draft text but cannot connect to or send through Gmail.
-- Coding generates and explains code but does not execute untrusted code in a sandbox.
-- Agent runs are synchronous; there is no durable checkpointing, background queue, cancellation, or token streaming.
+- The eight specialists share one LLM adapter and a common LangGraph node implementation with specialist-specific prompts/context/actions; they are not eight separately hosted agents or independent model instances.
+- RAG uses sparse lexical retrieval, not vector embeddings or dense-vector search. Scanned PDFs require OCR, which is not implemented.
+- CSV/XLSX analysis is deterministic and bounded to the first 5,000 rows and 30 displayed columns. XLSX ingestion and profiling cover every non-empty worksheet. It is not a general Python/pandas execution environment, SQL analyst, or charting engine. Correlations are descriptive and do not imply causation.
+- Research returns up to five search results and depends on third-party providers/rate limits; snippets are not page verification.
+- Browser fetches one static public page only. It does not execute JavaScript, follow redirects, click links, log in, submit forms, or interact with accounts.
+- Gmail sending requires the owner to configure OAuth credentials, callback URI, encryption key, frontend redirect URL, and Google consent-screen test users or verification. Google OAuth testing-mode refresh tokens may expire after seven days. The email agent creates drafts; it does not send them automatically.
+- Coding does not execute untrusted code in a sandbox.
+- Agent runs are synchronous; there is no durable checkpointing, background queue, cancellation, or token streaming. Conversation context is limited to the latest 12 stored messages and is not a persistent semantic memory.
 
 ## Not implemented
 
-- Gmail OAuth, mailbox access, and sending with explicit user confirmation.
-- Interactive browser automation, JavaScript-rendered page support, and domain-specific allowlists. The current safe fetcher is intentionally limited to static HTML/text pages.
+- Gmail mailbox reading, inbox search, and automatic sending by an agent.
+- Interactive browser automation and JavaScript-rendered page support.
 - Isolated code execution sandbox.
-- Vector embeddings, vector database, hybrid retrieval, reranking, and robust citation evaluation.
-- XLSX ingestion and advanced data-analysis execution.
+- Neural vector embeddings, vector database, dense retrieval, reranking, and robust citation evaluation.
+- Multi-sheet XLSX analysis; only the active worksheet is ingested.
 - Alembic database migrations and schema rollout management.
 - Email verification, password reset, refresh-token rotation/revocation, and robust brute-force protection.
 - Rate limiting, audit logging, monitoring/tracing, backup/restore automation, and end-to-end security testing.
