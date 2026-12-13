@@ -18,8 +18,17 @@ def route(state: AstraState | str) -> str:
     if any(k in text for k in ["task", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"]): return "task"
     return "research"
 
+def response_language(message: str) -> str:
+    letters = [ch for ch in message if ch.isalpha()]
+    if not letters:
+        return "English"
+    arabic = sum("\\u0600" <= ch <= "\\u06FF" for ch in letters)
+    return "Arabic" if arabic / len(letters) >= 0.25 else "English"
+
+
 async def agent_node(state: AstraState) -> AstraState:
     agent = state.get("agent", "research")
+    target_language = response_language(state.get("message", ""))
     instructions = {
         "research": "You are Astra AI's general-purpose assistant. Answer questions, explain concepts, brainstorm, and help with everyday tasks using your knowledge. Do not claim to have performed live web research or verified current information unless real search results are explicitly supplied.",
         "coding": "Act as a programming assistant. Explain, write, and debug code with practical steps.",
@@ -32,7 +41,7 @@ async def agent_node(state: AstraState) -> AstraState:
     }
     prompt = (
         f"You are Astra AI's {agent} specialist. {instructions.get(agent, instructions['research'])}\n"
-        "Detect the primary language of the user's latest message and write the entire response in that language. Do not default to Arabic or English. Use Arabic only when the user writes primarily in Arabic; use English, French, Spanish, German, or any other language when that is what the user uses. For mixed-language messages, follow the language used for the main request while preserving technical terms naturally. "
+        f"The required response language is {target_language}, based on the user's latest message. Write the entire answer only in {target_language}. Do not answer in Arabic when the required language is English. Do not switch languages because of previous conversation context, interface language, or the agent's default. "
         "Format the answer cleanly with short paragraphs and readable numbered lists. "
         "Do not reverse text direction or insert unnecessary escape characters. "
         f"\n\nUser request:\n{state.get('message','')}"
