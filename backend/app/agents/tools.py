@@ -196,16 +196,33 @@ async def execute_native_agent(
 
 
 def should_persist_task_plan(message: str) -> bool:
-    """Persist generated workflow tasks only when the user explicitly asks to create/save tasks."""
+    """Persist generated tasks only for affirmative, explicit user requests."""
     text = " ".join((message or "").lower().split())
-    explicit_phrases = (
-        "create tasks", "add tasks", "turn findings into tasks",
-        "turn the findings into tasks", "convert findings into tasks",
-        "save these tasks", "add them to my tasks", "make tasks from",
-        "حول النتائج لمهام", "حوّل النتائج لمهام", "حوّلها لمهام",
-        "سجل المهام", "ضيف المهام", "أضف المهام", "اعمل مهام",
+    if not text:
+        return False
+
+    # A phrase match alone is not consent: reject negations and deliberative questions.
+    negative_patterns = (
+        r"\\b(?:do not|don't|dont|never|should not|shouldn't|must not|mustn't|avoid|without|no need to)\\b.{0,80}\\b(?:create|add|make|save|turn|convert)\\b.{0,40}\\b(?:tasks?|to-?dos?)\\b",
+        r"\\b(?:should|could|would)\\s+i\\b.{0,50}\\b(?:create|add|make|save)\\b.{0,30}\\b(?:tasks?|to-?dos?)\\b",
+        r"(?:متعملش|ماتعملش|ما تعملش|لا تعمل|لا تضف|متضيفش|ماتضيفش|مش عايزك?|مش محتاج|بدون).{0,60}(?:مهام|المهام|تاسك|تاسكات)",
+        r"هل.{0,35}(?:اعمل|أعمل|اضيف|أضيف|اسجل|أسجل).{0,25}(?:مهام|المهام|تاسك|تاسكات)",
     )
-    return any(phrase in text for phrase in explicit_phrases)
+    if any(re.search(pattern, text, re.IGNORECASE) for pattern in negative_patterns):
+        return False
+
+    explicit_patterns = (
+        r"\\bcreate\\s+tasks?\\b",
+        r"\\badd\\s+tasks?\\b",
+        r"\\bturn\\s+(?:the\\s+)?findings\\s+into\\s+tasks?\\b",
+        r"\\bconvert\\s+(?:the\\s+)?findings\\s+into\\s+tasks?\\b",
+        r"\\bsave\\s+these\\s+tasks?\\b",
+        r"\\badd\\s+them\\s+to\\s+my\\s+tasks?\\b",
+        r"\\bmake\\s+tasks?\\s+from\\b",
+        r"(?:حول|حوّل|حولوا|حوّلوا)\\s+(?:النتائج|النتايج|ها)\\s+(?:إلى\\s+)?(?:مهام|تاسكات)",
+        r"(?:سجل|ضيف|أضف|اضف|اعمل)\\s+(?:لي\\s+)?(?:المهام|مهام|تاسكات)",
+    )
+    return any(re.search(pattern, text, re.IGNORECASE) for pattern in explicit_patterns)
 
 
 def extract_task_items(text: str, limit: int = 10) -> list[str]:
