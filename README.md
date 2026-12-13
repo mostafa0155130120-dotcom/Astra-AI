@@ -45,7 +45,7 @@ Astra now has working document upload/retrieval, bounded CSV analysis, and datab
 
 - RAG currently uses lexical retrieval, not vector embeddings or hybrid search.
 - Scanned PDFs need OCR; XLSX ingestion and advanced data-analysis execution are not implemented.
-- Research uses free, keyless DDGS live text search (up to five snippets); search availability depends on external providers and results are leads, not verified page contents. Browser does not fetch pages or automate a browser.
+- Research uses free, keyless DDGS live text search (up to five snippets); search availability depends on external providers and results are leads, not verified page contents. Browser can fetch one public HTTP/HTTPS HTML or text page in read-only mode, with DNS/IP checks, pinned connections, no redirects, a 512 KB response cap, and a 20,000-character text cap; it does not automate a browser.
 - Email drafts text only; Gmail OAuth and sending are not configured.
 - Coding does not execute arbitrary code in a sandbox.
 - Database schema changes are not yet managed by Alembic migrations.
