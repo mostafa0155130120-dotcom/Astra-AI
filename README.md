@@ -65,3 +65,11 @@ Read docs/implementation-status.md, docs/architecture.md, and docs/production-re
 - Never expand across document IDs, section boundaries, or paragraph/table-row types. Summary requests retain their existing whole-document path.
 - Expose the number of additional context chunks and their pages in run-level source history and the frontend retrieval explanation.
 - Add regression tests for same-section expansion, document/section/page boundaries, and context size limits.
+
+
+### Structured table analysis
+- Preserve table headers and original cell values as structured chunk metadata, alongside the human-readable labelled row text used by semantic and lexical retrieval.
+- The data analyst reads structured CSV/XLSX rows directly, while retaining compatibility with legacy JSON-serialized row chunks.
+- Add deterministic, question-aware calculations for explicit sum, average, minimum, maximum, and count requests. Numeric measures and categorical grouping columns must be named in the question; grouped aggregates are calculated from aligned rows, not inferred from retrieved snippets.
+- Arabic and English aggregate/grouping cues are supported. Ambiguous or unnamed columns produce an explicit limitation rather than a guessed calculation.
+- All dataset reads remain scoped to the authenticated user's documents; profiling and calculations are bounded to 5,000 rows per dataset.
