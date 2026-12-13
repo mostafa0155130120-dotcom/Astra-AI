@@ -26,6 +26,9 @@ class FakeDb:
     async def delete(self, item):
         self.deleted = item
 
+    async def scalars(self, statement):
+        return FakeScalars([])
+
     async def commit(self):
         self.commits += 1
 
@@ -53,6 +56,27 @@ async def test_memory_agent_deletes_memory_by_id():
     assert db.commits == 0
     assert db.flushes == 1
     assert "deleted" in response.lower()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["Should I delete task 12?", "Please do not delete task 12"])
+async def test_task_delete_is_not_triggered_by_questions_or_negations(message):
+    task = SimpleNamespace(id=12, user_id=5, description="Keep this task")
+    db = FakeDb(item=task)
+    response = await execute_native_agent("task", message, 5, db)
+    assert db.deleted is None
+    assert db.flushes == 0
+    assert response is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["Should I forget memory 7?", "Please do not delete memory 7"])
+async def test_memory_delete_is_not_triggered_by_questions_or_negations(message):
+    memory = SimpleNamespace(id=7, user_id=5, content="Keep this note")
+    db = FakeDb(item=memory)
+    await execute_native_agent("memory", message, 5, db)
+    assert db.deleted is None
+    assert db.flushes == 0
 
 
 @pytest.mark.asyncio
