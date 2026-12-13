@@ -142,3 +142,17 @@ async def test_coordinator_times_out_a_specialist_and_does_not_claim_completion(
     assert result["workflow_status"] == "failed"
     assert result["workflow_trace"] == [{"agent": "research", "status": "timed_out"}]
     assert "timed out" in result["response"]
+
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Analyze my sales.csv and create an action plan", ["data_analyst", "task"]),
+        ("Summarize my uploaded PDF and create an action plan", ["rag", "task"]),
+        ("Review this code and create an implementation plan", ["coding", "task"]),
+    ],
+)
+def test_specialist_workflows_are_selected_for_data_documents_and_code(message, expected):
+    assert build_collaboration_plan(message) == expected
+    assert route(message) == "coordinator"
