@@ -363,3 +363,78 @@ async def test_agent_run_failure_persists_safe_tool_trace_after_rollback():
     assert db.added[0].agent_run_id == 91
     assert db.added[0].status == "completed"
     assert db.added[0].details == {}
+
+
+@pytest.mark.asyncio
+async def test_conversation_agent_runs_returns_recent_redacted_runs_with_limit():
+    from app.main import conversation_agent_runs
+
+    conversation = SimpleNamespace(id=17, user_id=8)
+    runs = [
+        SimpleNamespace(id=92, agent="research", status="completed", created_at=datetime.now(timezone.utc)),
+        SimpleNamespace(id=91, agent="coding", status="failed", created_at=datetime.now(timezone.utc)),
+    ]
+
+    class RunRows:
+        def __iter__(self):
+            return iter(runs)
+
+    class ConversationRunsDb:
+        def __init__(self):
+            self.run_statement = None
+
+        async def scalar(self, statement):
+            return conversation
+
+        async def scalars(self, statement):
+            self.run_statement = statement
+            return RunRows()
+
+    db = ConversationRunsDb()
+    result = await conversation_agent_runs(17, db, SimpleNamespace(id=8))
+
+    assert [item["run_id"] for item in result] == [92, 91]
+    assert result[0]["agent"] == "research"
+    assert result[0]["status"] == "completed"
+    assert all("input_text" not in item and "output_text" not in item for item in result)
+    assert db.run_statement._limit_clause.value == 50
+    statement = str(db.run_statement).lower()
+    assert "order by" in statement
+    assert "created_at desc" in statement
+    assert "agent_runs.conversation_id" in statement
+    assert "agent_runs.user_id" in statement
+
+
+@pytest.mark.asyncio
+async def test_conversation_agent_runs_returns_empty_list_when_no_runs_exist():
+    from app.main import conversation_agent_runs
+
+    class EmptyRows:
+        def __iter__(self):
+            return iter([])
+
+    class EmptyRunsDb:
+        async def scalar(self, statement):
+            return SimpleNamespace(id=17, user_id=8)
+
+        async def scalars(self, statement):
+            return EmptyRows()
+
+    result = await conversation_agent_runs(17, EmptyRunsDb(), SimpleNamespace(id=8))
+    assert result == []
+
+
+@pytest.mark.asyncio
+async def test_conversation_agent_runs_hides_conversations_owned_by_other_users():
+    from app.main import conversation_agent_runs
+
+    class ForeignConversationDb:
+        async def scalar(self, statement):
+            return None
+
+        async def scalars(self, statement):
+            raise AssertionError("Must not query runs for a conversation the user does not own.")
+
+    with pytest.raises(HTTPException) as error:
+        await conversation_agent_runs(17, ForeignConversationDb(), SimpleNamespace(id=999))
+    assert error.value.status_code == 404
