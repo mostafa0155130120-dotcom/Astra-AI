@@ -119,9 +119,36 @@ def analyze_csv_rows(filename: str, rows: list[list[str]]) -> str:
 
 
 def build_csv_analysis_context(documents: list[tuple[str, list[str]]]) -> str:
+    """Profile CSV data and every non-empty worksheet in uploaded XLSX workbooks."""
     reports = []
     for filename, serialized_rows in documents:
-        rows = decode_csv_rows(serialized_rows[:5001])
-        if rows:
-            reports.append(analyze_csv_rows(filename, rows))
+        rows = decode_csv_rows(serialized_rows)
+        if not rows:
+            continue
+
+        sheets: list[tuple[str, list[list[str]]]] = []
+        current_name = "default"
+        current_rows: list[list[str]] = []
+        has_sheet_markers = any(
+            len(row) >= 2 and row[0] == "__ASTRA_WORKSHEET__"
+            for row in rows
+        )
+        if has_sheet_markers:
+            for row in rows:
+                if len(row) >= 2 and row[0] == "__ASTRA_WORKSHEET__":
+                    if current_rows:
+                        sheets.append((current_name, current_rows))
+                    current_name = row[1] or "unnamed"
+                    current_rows = []
+                else:
+                    current_rows.append(row)
+            if current_rows:
+                sheets.append((current_name, current_rows))
+        else:
+            sheets.append((current_name, rows))
+
+        for sheet_name, sheet_rows in sheets:
+            if sheet_rows:
+                report_name = filename if not has_sheet_markers else f"{filename} — worksheet: {sheet_name}"
+                reports.append(analyze_csv_rows(report_name, sheet_rows[:5001]))
     return "\n\n".join(reports)
