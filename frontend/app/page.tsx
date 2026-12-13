@@ -46,6 +46,8 @@ export default function Home() {
   const [conversationId,setConversationId] = useState<number|undefined>();
   const [toolHistory,setToolHistory] = useState<ToolExecutionHistory | null>(null);
   const [toolHistoryNotice,setToolHistoryNotice] = useState("");
+  const [conversationRuns,setConversationRuns] = useState<ConversationRun[]>([]);
+  const [selectedRunId,setSelectedRunId] = useState<number | undefined>();
   const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
@@ -316,8 +318,11 @@ export default function Home() {
       if (!messagesRes.ok || !runsRes.ok) throw new Error("Could not restore conversation");
       setConversationId(savedConversationId);
       setMessages(messageRows.map(item => ({ role: item.role, content: item.content })));
-      if (runs.length > 0) {
-        await loadToolExecutionHistory(runs[0].run_id, accessToken);
+      setConversationRuns(runs);
+      const latestRun = runs[0];
+      setSelectedRunId(latestRun?.run_id);
+      if (latestRun) {
+        await loadToolExecutionHistory(latestRun.run_id, accessToken);
       } else {
         setToolHistory(null);
         setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
@@ -341,12 +346,29 @@ export default function Home() {
           setConversationId(failedConversationId);
           sessionStorage.setItem("astra_active_conversation_id", String(failedConversationId));
         }
-        if (Number.isSafeInteger(failedRunId) && failedRunId > 0) {
+        if (Number.isSafeInteger(failedConversationId) && failedConversationId > 0 && Number.isSafeInteger(failedRunId) && failedRunId > 0) {
+          const runsRes = await fetch("/api/conversations/" + failedConversationId + "/agent-runs", {
+            headers: { Authorization: "Bearer " + token },
+          });
+          if (runsRes.ok) {
+            const runs = await readApiResponse<ConversationRun[]>(runsRes);
+            setConversationRuns(runs);
+            setSelectedRunId(failedRunId);
+          }
+          await loadToolExecutionHistory(failedRunId, token);
+        } else if (Number.isSafeInteger(failedRunId) && failedRunId > 0) {
           await loadToolExecutionHistory(failedRunId, token);
         }
         throw new Error(data.detail || "Request failed");
       }
-      if (typeof data.run_id === "number") {
+      if (typeof data.run_id === "number" && typeof data.conversation_id === "number") {
+        const runsRes = await fetch("/api/conversations/" + data.conversation_id + "/agent-runs", {
+          headers: { Authorization: "Bearer " + token },
+        });
+        if (runsRes.ok) {
+          setConversationRuns(await readApiResponse<ConversationRun[]>(runsRes));
+        }
+        setSelectedRunId(data.run_id);
         await loadToolExecutionHistory(data.run_id, token);
       } else {
         setToolHistory(null);
@@ -442,7 +464,12 @@ export default function Home() {
         <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
         {(toolHistory || toolHistoryNotice) && <section className="tool-history" aria-live="polite">
-          <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>{toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}</div>
+          <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>
+            {conversationRuns.length > 0 && <select aria-label="اختيار تشغيل سابق" value={selectedRunId ?? ""} onChange={async e=>{const runId=Number(e.target.value);if(!Number.isSafeInteger(runId)||runId<=0)return;setSelectedRunId(runId);await loadToolExecutionHistory(runId,token);}} style={{maxWidth:"58%",padding:"6px 8px",borderRadius:8,border:"1px solid #343148",background:"#171625",color:"#ddd",fontSize:11}}>
+              {conversationRuns.map(run=><option key={run.run_id} value={run.run_id}>Run #{run.run_id} · {run.agent} · {run.status}</option>)}
+            </select>}
+            {toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}
+          </div>
           {toolHistoryNotice ? <p className="tool-history-empty" dir="auto">{toolHistoryNotice}</p> : toolHistory?.tool_executions.length === 0 ? <p className="tool-history-empty">لم يتم تسجيل أي استدعاء أدوات في هذا التشغيل.</p> : <ol className="tool-history-list">{toolHistory?.tool_executions.map(item => <li key={item.id}>
             <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><span className="tool-history-status">{item.status}</span></div>
             <div className="tool-history-meta"><span>الحالة: {item.status}</span><span>{item.verified ? "تم التحقق" : "غير متحقق"}</span><span>المحاولات: {item.attempts}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
