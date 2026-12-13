@@ -100,14 +100,7 @@ async def start_manual_login_session(
         await db.commit()
 
     if record.status == "starting":
-        started_at = lease.created_at if lease is not None else None
-        if started_at is not None and started_at.tzinfo is None:
-            started_at = started_at.replace(tzinfo=timezone.utc)
-        if started_at is not None and now >= started_at + timedelta(minutes=2):
-            record.status = "ready"
-            await db.commit()
-        else:
-            raise HTTPException(status_code=409, detail="A sign-in session is being initialized for this Context.")
+        raise HTTPException(status_code=409, detail="A previous sign-in initialization did not finish. The Context remains locked for safe recovery.")
 
     expired_authentication = bool(
         record.status == "authenticating"
@@ -140,36 +133,48 @@ async def start_manual_login_session(
     if lease and lease.encrypted_session_id:
         raise HTTPException(status_code=409, detail="An active sign-in session already exists for this Context.")
 
+    remote_context_id = _decrypt_context_id(record)
     if lease is None:
         lease = BrowserContextLoginLease(context_id=context_id)
         db.add(lease)
     record.status = "starting"
     await db.commit()
 
-    remote_session_id = None
+    # If the provider's create response is ambiguous, keep the Context locked.
+    # This avoids opening a second writer while an untracked remote session may exist.
     try:
-        remote_context_id = _decrypt_context_id(record)
-        remote_session_id, live_view_url = await _provider().create_manual_login_session(
+        remote_session_id = await _provider().create_manual_login_session(
             remote_context_id, record.hostname
         )
-        lease.encrypted_session_id = _encrypt(remote_session_id)
-        lease.expires_at = datetime.now(timezone.utc) + timedelta(seconds=LOGIN_SESSION_SECONDS)
-        lease.sync_available_at = None
-        record.status = "authenticating"
-        await db.commit()
     except Exception as exc:
-        if remote_session_id:
-            try:
-                await _provider().release_session(remote_session_id)
-            except Exception:
-                pass
+        raise HTTPException(
+            status_code=502,
+            detail="Browserbase session creation could not be confirmed. The Context remains locked for safe recovery.",
+        ) from exc
+
+    lease.encrypted_session_id = _encrypt(remote_session_id)
+    lease.expires_at = datetime.now(timezone.utc) + timedelta(seconds=LOGIN_SESSION_SECONDS)
+    lease.sync_available_at = None
+    record.status = "authenticating"
+    await db.commit()
+
+    try:
+        live_view_url = await _provider().get_live_view_url(remote_session_id)
+    except Exception as exc:
+        record.status = "finishing"
+        await db.commit()
+        try:
+            await _provider().release_session(remote_session_id)
+        except Exception as release_exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Live View setup failed and remote release could not be confirmed. The Context remains locked.",
+            ) from release_exc
         lease.encrypted_session_id = None
         lease.expires_at = None
         record.status = "ready"
         await db.commit()
-        if isinstance(exc, HTTPException):
-            raise
-        raise HTTPException(status_code=502, detail="A secure manual sign-in session could not be created.") from exc
+        raise HTTPException(status_code=502, detail="A secure manual sign-in Live View could not be created.") from exc
 
     return {
         "context_id": record.id,
