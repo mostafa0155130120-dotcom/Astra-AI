@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
@@ -48,10 +48,26 @@ def _finish_gmail_execution_trace(approval, status: str, verification: str, **me
     trace[-1] = latest
     approval.payload = {**approval.payload, "execution_trace": trace}
 
+def _ensure_agent_run_conversation_column(sync_connection):
+    """Add the nullable conversation link to databases created before this feature."""
+    inspector = inspect(sync_connection)
+    columns = {column["name"] for column in inspector.get_columns("agent_runs")}
+    if "conversation_id" not in columns:
+        sync_connection.execute(text(
+            "ALTER TABLE agent_runs ADD COLUMN conversation_id INTEGER "
+            "REFERENCES conversations(id) ON DELETE CASCADE"
+        ))
+    sync_connection.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_agent_runs_conversation_id "
+        "ON agent_runs (conversation_id)"
+    ))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_ensure_agent_run_conversation_column)
     yield
     await engine.dispose()
 
@@ -719,7 +735,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             if item.role in {"user", "assistant"}
         ]
 
-    run = AgentRun(user_id=user.id, agent="supervisor", status="running", input_text=payload.message)
+    run = AgentRun(user_id=user.id, conversation_id=conversation.id, agent="supervisor", status="running", input_text=payload.message)
     db.add(run)
     db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
     await db.commit()
@@ -896,7 +912,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         except Exception:
             logger.exception("Could not persist terminal AgentRun failure state")
             await db.rollback()
-        raise HTTPException(status_code=502, detail="Agent execution failed", headers={"X-Agent-Run-ID": str(run_id)})
+        raise HTTPException(status_code=502, detail="Agent execution failed", headers={"X-Agent-Run-ID": str(run_id), "X-Agent-Conversation-ID": str(conversation.id)})
 
 @app.get("/conversations")
 async def conversations(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
@@ -909,6 +925,41 @@ async def messages(conversation_id: int, db: AsyncSession = Depends(get_db), use
     if conversation is None: raise HTTPException(status_code=404, detail="Conversation not found")
     rows = await db.scalars(select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at))
     return [{"role":m.role,"content":m.content,"created_at":m.created_at} for m in rows]
+
+
+@app.get("/conversations/{conversation_id}/agent-runs")
+async def conversation_agent_runs(
+    conversation_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """List recent, redacted run metadata for a conversation owned by the caller."""
+    conversation = await db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user.id,
+        )
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    rows = await db.scalars(
+        select(AgentRun)
+        .where(
+            AgentRun.conversation_id == conversation_id,
+            AgentRun.user_id == user.id,
+        )
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .limit(50)
+    )
+    return [
+        {
+            "run_id": run.id,
+            "agent": run.agent,
+            "status": run.status,
+            "created_at": run.created_at,
+        }
+        for run in rows
+    ]
 
 @app.get("/memories")
 async def list_memories(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
