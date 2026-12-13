@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, select, text, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
@@ -915,18 +915,74 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         raise HTTPException(status_code=502, detail="Agent execution failed", headers={"X-Agent-Run-ID": str(run_id), "X-Agent-Conversation-ID": str(conversation.id)})
 
 @app.get("/conversations")
-async def conversations(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
-    """Return the caller's 50 most recent conversations, newest first."""
+async def conversations(
+    q: str = "",
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Return recent owned conversations, optionally searching titles and message text."""
+    statement = select(Conversation).where(Conversation.user_id == user.id)
+    search_term = q.strip()
+    if search_term:
+        pattern = f"%{search_term}%"
+        matching_messages = select(Message.conversation_id).where(Message.content.ilike(pattern))
+        statement = statement.where(
+            or_(
+                Conversation.title.ilike(pattern),
+                Conversation.id.in_(matching_messages),
+            )
+        )
     rows = await db.scalars(
-        select(Conversation)
-        .where(Conversation.user_id == user.id)
-        .order_by(Conversation.created_at.desc(), Conversation.id.desc())
-        .limit(50)
+        statement.order_by(Conversation.created_at.desc(), Conversation.id.desc()).limit(50)
     )
     return [
         {"id": conversation.id, "title": conversation.title, "created_at": conversation.created_at}
         for conversation in rows
     ]
+
+
+@app.patch("/conversations/{conversation_id}")
+async def rename_conversation(
+    conversation_id: int,
+    title: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Rename one conversation owned by the caller."""
+    cleaned_title = title.strip()
+    if not cleaned_title or len(cleaned_title) > 200:
+        raise HTTPException(status_code=422, detail="Title must contain 1 to 200 characters")
+    conversation = await db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user.id,
+        )
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    conversation.title = cleaned_title
+    await db.commit()
+    return {"id": conversation.id, "title": conversation.title}
+
+
+@app.delete("/conversations/{conversation_id}")
+async def delete_conversation(
+    conversation_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Delete one owned conversation and its dependent messages and agent runs."""
+    conversation = await db.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user.id,
+        )
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    await db.delete(conversation)
+    await db.commit()
+    return {"deleted": True, "conversation_id": conversation_id}
 
 @app.get("/conversations/{conversation_id}/messages")
 async def messages(conversation_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
