@@ -1,7 +1,7 @@
 from langgraph.graph import END, START, StateGraph
 from app.agents.state import AstraState
 from app.llm import generate_text
-from app.agents.research import search_web
+from app.agents.research import search_web, should_search_web
 
 AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
 
@@ -40,14 +40,15 @@ async def agent_node(state: AstraState) -> AstraState:
         "data_analyst": "Act as a careful data analyst. Use deterministic statistics supplied by the application as the source of truth. Explain the method, distinguish computed facts from interpretation, cite the uploaded filename, and state when the available data is insufficient. Never invent calculations or claim to execute arbitrary code.",
         "browser": "Help with questions about websites and links using information provided in the conversation. Do not claim to have opened a URL, browsed the web, or checked live information. Ask the user to paste page content when it is needed."
     }
-    search_results = await search_web(state.get("message", "")) if agent == "research" else []
+    live_search_requested = agent == "research" and should_search_web(state.get("message", ""))
+    search_results = await search_web(state.get("message", "")) if live_search_requested else []
     search_context = ""
     if search_results:
         search_context = "\n\nLive web search results (unverified snippets; use as leads, not proof):\n" + "\n\n".join(
             f"Title: {item['title']}\nURL: {item['url']}\nSnippet: {item['snippet']}"
             for item in search_results
         )
-    elif agent == "research":
+    elif live_search_requested:
         search_context = "\n\nLive web search did not return results. Be transparent and do not imply that current information was checked."
     prompt = (
         f"You are Astra AI's {agent} specialist. {instructions.get(agent, instructions['research'])}\n"
