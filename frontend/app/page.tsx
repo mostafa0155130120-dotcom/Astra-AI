@@ -226,7 +226,7 @@ export default function Home() {
               <button disabled={!taskDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Add</button>
             </form>
             <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
-              {tasks.slice(0,5).map(task=><li key={task.id} style={{display:"flex",alignItems:"center",gap:7,fontSize:13}}><button type="button" onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id} style={{border:0,background:"transparent",color:task.status==="completed"?"#70c99b":"#b7b1d5",cursor:"pointer"}}>{task.status==="completed"?"✓":"○"}</button><span dir="auto" style={{textDecoration:task.status==="completed"?"line-through":"none",opacity:task.status==="completed"?.55:1}}>{task.description}</span></li>)}
+              {tasks.slice(0,5).map(task=><li key={task.id} style={{display:"flex",alignItems:"center",gap:7,fontSize:13}}><button type="button" onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id} style={{border:0,background:"transparent",color:task.status==="completed"?"#70c99b":"#b7b1d5",cursor:"pointer"}}>{task.status==="completed"?"✓":"○"}</button><span dir="auto" style={{textDecoration:task.status==="completed"?"line-through":"none",opacity:task.status==="completed" ? 0.55 : 1}}>{task.description}</span></li>)}
             </ul>
           </div>
           <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
