@@ -1,3 +1,5 @@
+import pytest
+
 from cryptography.fernet import Fernet
 
 from app.core.config import settings
@@ -157,3 +159,26 @@ async def test_ambiguous_gmail_send_failure_consumes_approval_to_prevent_duplica
         assert calls == 1
     finally:
         monkeypatch.undo()
+
+
+
+@pytest.mark.asyncio
+async def test_legacy_gmail_send_endpoint_cannot_bypass_approval():
+    from fastapi import HTTPException
+    from app.main import gmail_send
+    from app.schemas import GmailSendRequest
+
+    class FakeUser:
+        id = 7
+
+    payload = GmailSendRequest(
+        to=["recipient@example.com"],
+        subject="Test",
+        body="This must not be sent directly.",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await gmail_send(payload, db=None, user=FakeUser())
+
+    assert error.value.status_code == 409
+    assert "approval" in error.value.detail.lower()
