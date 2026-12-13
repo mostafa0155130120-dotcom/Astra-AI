@@ -52,12 +52,12 @@ The adapter:
 - Requires each state-changing action index to be backed by an approval already consumed by the authenticated API.
 - Does not expose arbitrary JavaScript, file transfers, downloads, or browser debugging endpoints.
 
-The adapter executes a complete bounded action sequence within one ephemeral run. It does not persist cookies or login state between runs. The authenticated API now exposes action-approval creation, approval confirmation, and run execution routes. Sensitive field values are not stored in the approvals table: only a keyed action digest, session owner, and session reference are persisted. The approval is atomically consumed before the external browser run, preventing replay if the provider fails. The frontend approval flow and chat-graph integration are still pending.
+The adapter executes a complete bounded action sequence within one ephemeral run. It does not persist cookies or login state between runs. The authenticated API exposes action-approval creation, approval confirmation/rejection, and run execution routes. Sensitive field values are not stored in the approvals table: only a keyed action digest, session owner, and session reference are persisted. The approval is atomically consumed before the external browser run, preventing replay if the provider fails. The frontend now includes a manual run builder, action-by-action approval/rejection controls, and bounded run receipts. Chat-graph planning and automatic generation of action plans are still pending.
 
 ## Not implemented yet
 
 - The Browserbase adapter and authenticated approval/run endpoints are implemented, but live execution remains disabled by default until server-side Browserbase credentials and the explicit feature flag are configured.
-- The frontend approval/execute flow and chat-graph tool integration are not yet enabled.
+- The manual frontend approval/execute flow is enabled for explicitly assembled action sequences; chat-graph planning and automatic action-plan generation are still pending.
 - Browser sessions are ephemeral per run; no browser cookies or authenticated state are imported from the user's local Chrome profile or persisted between runs.
 - No changes are made to Production. Next: add the frontend approval flow, integrate the Browser Agent with the authenticated run endpoint, and verify live execution against a harmless test domain before enabling broader use.
 
