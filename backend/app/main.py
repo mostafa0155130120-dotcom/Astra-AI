@@ -887,7 +887,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
-        return {"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"email_approval":email_approval,"response":answer}
+        return {"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"email_approval":email_approval,"response":answer}
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
