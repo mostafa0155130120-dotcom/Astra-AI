@@ -458,3 +458,50 @@ def test_agent_run_conversation_link_migration_is_additive_and_idempotent():
     assert "conversation_id" in columns
     assert "ix_agent_runs_conversation_id" in indexes
     engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_conversation_list_is_owner_scoped_and_limited_to_recent_50():
+    from app.main import conversations
+
+    rows = [
+        SimpleNamespace(id=31, title="Newest", created_at=datetime.now(timezone.utc)),
+        SimpleNamespace(id=30, title="Previous", created_at=datetime.now(timezone.utc)),
+    ]
+
+    class ConversationRows:
+        def __iter__(self):
+            return iter(rows)
+
+    class ConversationListDb:
+        statement = None
+
+        async def scalars(self, statement):
+            self.statement = statement
+            return ConversationRows()
+
+    db = ConversationListDb()
+    result = await conversations(db, SimpleNamespace(id=8))
+
+    assert [item["id"] for item in result] == [31, 30]
+    assert result[0]["title"] == "Newest"
+    assert db.statement._limit_clause.value == 50
+    sql = str(db.statement)
+    assert "conversations.user_id" in sql
+    assert "conversations.created_at DESC" in sql
+    assert "conversations.id DESC" in sql
+
+
+@pytest.mark.asyncio
+async def test_conversation_list_returns_empty_list_when_user_has_no_chats():
+    from app.main import conversations
+
+    class EmptyConversationRows:
+        def __iter__(self):
+            return iter([])
+
+    class EmptyConversationListDb:
+        async def scalars(self, statement):
+            return EmptyConversationRows()
+
+    assert await conversations(EmptyConversationListDb(), SimpleNamespace(id=999)) == []
