@@ -14,7 +14,7 @@ _AGENT_KEYWORDS = {
     "coding": ["python", "javascript", "typescript", "code", "debug", "error", "traceback", "program", "كود", "برمجة", "خطأ", "ديباج"],
     "email": ["email", "gmail", "send mail", "draft mail", "ايميل", "إيميل", "بريد", "رسالة رسمية"],
     "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
-    "rag": ["pdf", "document", "knowledge base", "uploaded file", "مستند", "ملف", "وثيقة", "المرفق"],
+    "rag": ["pdf", "document", "file", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
     "memory": ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
     "task": ["task", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
 }
