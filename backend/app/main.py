@@ -112,9 +112,10 @@ async def create_browser_session(
     try:
         for raw_domain in payload.allowed_domains:
             domain = raw_domain.strip().lower().rstrip(".")
-            if not domain or "://" in domain or "/" in domain or "*" in domain:
+            if not domain or len(domain) > 253 or any(char in domain for char in "/:*@?#") or "*" in domain:
                 raise BrowserPolicyError("Enter hostnames only, without paths or wildcards.")
             validate_target_url(f"https://{domain}", {domain})
+            domain = domain.encode("idna").decode("ascii")
             if domain not in normalized_domains:
                 normalized_domains.append(domain)
     except (BrowserPolicyError, AttributeError) as exc:
