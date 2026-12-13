@@ -1,3 +1,5 @@
+import pytest
+
 from app.agents import graph as graph_module
 from app.agents.graph import build_collaboration_plan, graph, route
 
@@ -19,6 +21,7 @@ def test_collaboration_plan_is_bounded_to_the_intended_handoff():
     ) == ["research", "task"]
 
 
+@pytest.mark.asyncio
 async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatch):
     calls = []
 
