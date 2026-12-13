@@ -3,6 +3,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Task, Memory
 
+
+def _uses_arabic(message: str) -> bool:
+    """Use Arabic only when the user's current request is primarily Arabic."""
+    letters = [ch for ch in message if ch.isalpha()]
+    if not letters:
+        return False
+    arabic = sum("\u0600" <= ch <= "\u06FF" for ch in letters)
+    return arabic / len(letters) >= 0.25
+
+
+def _localized(message: str, arabic: str, english: str) -> str:
+    return arabic if _uses_arabic(message) else english
+
 def _clean_command(message: str, patterns: list[str]) -> str:
     value = message.strip()
     for pattern in patterns:
@@ -19,8 +32,8 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             rows = await db.scalars(select(Task).where(Task.user_id == user_id).order_by(Task.created_at.desc()).limit(30))
             tasks = list(rows)
             if not tasks:
-                return "مفيش مهام مسجلة لسه. ابعت: ضيف مهمة وبعدها اكتب وصف المهمة."
-            return "مهامك الحالية:\n" + "\n".join(
+                return _localized(text, "مفيش مهام مسجلة لسه. ابعت: ضيف مهمة وبعدها اكتب وصف المهمة.", "You do not have any tasks yet. Say “add task”, followed by the task description.")
+            return _localized(text, "مهامك الحالية:", "Here are your current tasks:") + "\n" + "\n".join(
                 f"{'✓' if t.status == 'completed' else '○'} #{t.id} — {t.description} (الأولوية {t.priority}/5)"
                 for t in tasks
             )
@@ -30,10 +43,10 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             task_id = int(complete.group(1))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
             if task is None:
-                return f"مش لاقي مهمة بالرقم #{task_id} في مساحة العمل دي."
+                return _localized(text, f"مش لاقي مهمة بالرقم #{task_id} في مساحة العمل دي.", f"I could not find task #{task_id} in this workspace.")
             task.status = "completed"
             await db.commit()
-            return f"تم إنجاز المهمة #{task.id}: {task.description}"
+            return _localized(text, f"تم إنجاز المهمة #{task.id}: {task.description}", f"Task #{task.id} completed: {task.description}")
 
         is_create = any(k in lowered for k in ["add task", "create task", "new task", "ضيف مهمة", "اضف مهمة", "أضف مهمة", "اعمل مهمة", "سجل مهمة", "عايز اعمل تاسك"])
         if is_create:
@@ -43,21 +56,21 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
                 r"^عايز\s+اعمل\s+(?:مهمة|تاسك)\s*",
             ])
             if not description:
-                return "اكتب وصف المهمة بعد عبارة «ضيف مهمة»، مثال: ضيف مهمة أراجع محاضرة الذكاء الاصطناعي."
+                return _localized(text, "اكتب وصف المهمة بعد عبارة «ضيف مهمة»، مثال: ضيف مهمة أراجع محاضرة الذكاء الاصطناعي.", "Please provide a task description after “add task”, for example: Add task — review my AI lecture.")
             task = Task(user_id=user_id, description=description, priority=3)
             db.add(task)
             await db.commit()
             await db.refresh(task)
-            return f"اتضافت المهمة بنجاح. رقمها #{task.id}: {task.description}"
-        return "أقدر أنفذ مهام فعلية في مساحة العمل: «ضيف مهمة ...»، «اعرض مهامي»، أو «أنجز المهمة رقم 3»."
+            return _localized(text, f"اتضافت المهمة بنجاح. رقمها #{task.id}: {task.description}", f"Task created successfully. ID #{task.id}: {task.description}")
+        return _localized(text, "أقدر أنفذ مهام فعلية في مساحة العمل", "I can manage tasks in this workspace")
 
     if agent == "memory":
         if any(k in lowered for k in ["list memories", "show memories", "what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
             rows = await db.scalars(select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(30))
             memories = list(rows)
             if not memories:
-                return "لسه مفيش معلومات محفوظة. قولّي «افتكر إن ...» لحفظ معلومة."
-            return "المعلومات المحفوظة في مساحة العمل دي:\n" + "\n".join(f"• [{m.category}] {m.content}" for m in memories)
+                return _localized(text, "لسه مفيش معلومات محفوظة.", "There are no saved memories yet.")
+            return _localized(text, "المعلومات المحفوظة في مساحة العمل دي:", "Saved information in this workspace:") + "\n" + "\n".join(
 
         is_save = any(k in lowered for k in ["remember that", "remember:", "save memory", "store this", "افتكر ان", "افتكر إن", "احفظ ان", "احفظ إن", "خزن ان", "خزن إن", "سجل عندك"])
         if is_save:
@@ -72,13 +85,13 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             item = Memory(user_id=user_id, category="general", content=content)
             db.add(item)
             await db.commit()
-            return "حفظت المعلومة في ذاكرة مساحة العمل الحالية."
+            return _localized(text, "حفظت المعلومة في ذاكرة مساحة العمل الحالية.", "I saved that information to this workspace’s memory.")
         terms = [w for w in re.findall(r"[\w\u0600-\u06FF]+", text) if len(w) > 2]
         query = select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(30)
         rows = list(await db.scalars(query))
         matches = [m for m in rows if any(term.lower() in m.content.lower() for term in terms)]
         if not matches:
-            return "ملقتش معلومة محفوظة مرتبطة بسؤالك. تقدر تحفظ معلومة بقول «افتكر إن ...»."
-        return "لقيت المعلومات دي في الذاكرة:\n" + "\n".join(f"• [{m.category}] {m.content}" for m in matches[:10])
+            return _localized(text, "ملقتش معلومة محفوظة مرتبطة بسؤالك.", "I could not find a saved memory related to your question.")
+        return _localized(text, "لقيت المعلومات دي في الذاكرة:", "I found these matching memories:") + "\n" + "\n".join(
 
     return None
