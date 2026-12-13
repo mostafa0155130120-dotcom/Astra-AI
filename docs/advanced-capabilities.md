@@ -15,7 +15,16 @@ This document distinguishes implemented capabilities from integrations that stil
 
 ### Gmail
 
-A real Gmail integration requires a Google Cloud project, OAuth consent configuration, a verified redirect URI, and the least-privilege Gmail scopes. Do not put OAuth client secrets in source control or expose them to the frontend. Email sending must require an explicit user confirmation at the point of sending. Until the OAuth flow, encrypted token storage, and send endpoint are configured and tested, Astra Email remains a draft-writing agent only.
+The backend now includes a per-user Gmail OAuth connection flow, encrypted refresh-token storage, connection status/disconnect endpoints, and an explicit send endpoint. It requests only `gmail.send` plus basic OpenID/email identity scopes; it does not request mailbox read access. Agent-generated email content is never sent automatically.
+
+Owner setup is still required:
+1. Create/configure a Google Cloud project and OAuth consent screen.
+2. Create a Web OAuth client and add the exact backend callback URI: `https://YOUR_API_HOST/integrations/gmail/callback`.
+3. Configure these backend environment variables: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, and `INTEGRATION_ENCRYPTION_KEY`.
+4. Generate the encryption key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Store it as a server-side secret; never expose it to the frontend or commit it.
+5. The authenticated frontend should call `POST /integrations/gmail/connect`, send the browser to the returned `authorization_url`, then check `GET /integrations/gmail/status`. Send only after an explicit user click via `POST /integrations/gmail/send`; disconnect with `DELETE /integrations/gmail`.
+
+Do not put OAuth client secrets in source control or expose them to the frontend. Google may require consent-screen publishing/verification depending on the users and scopes. Until the owner configures valid credentials and a redirect URI, the connection endpoint intentionally returns a configuration error.
 
 ### Isolated code execution
 
