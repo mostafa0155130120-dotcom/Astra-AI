@@ -117,3 +117,15 @@ def test_extract_page_reads_plain_text(monkeypatch):
         "text": "Page content",
     }
     assert connection.closed
+
+
+def test_html_parser_does_not_unblock_on_mismatched_closing_tag():
+    parser = page_fetch._PageTextParser()
+    parser.feed("<iframe>hidden</script>still hidden</iframe><p>visible</p>")
+    assert " ".join(" ".join(parser.parts).split()) == "visible"
+
+
+def test_html_parser_handles_nested_blocked_tags():
+    parser = page_fetch._PageTextParser()
+    parser.feed("<iframe>outer<svg>inner</svg>still outer</iframe><p>visible</p>")
+    assert " ".join(" ".join(parser.parts).split()) == "visible"
