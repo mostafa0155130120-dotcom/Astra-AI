@@ -3,15 +3,15 @@ import { FormEvent, useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
-type DocumentSearchResult = { document_id: number; filename: string; file_type: string; chunk_id: number; page_number: number | null; snippet: string };
-type DocumentChunkPreview = { id: number; page_number: number | null; content: string };
+type DocumentSearchResult = { document_id: number; filename: string; file_type: string; chunk_id: number; page_number: number | null; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; snippet: string };
+type DocumentChunkPreview = { id: number; page_number: number | null; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; content: string };
 type DocumentPreview = { document_id: number; filename: string; file_type: string; offset: number; limit: number; chunks: DocumentChunkPreview[] };
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
-type RunDocumentRetrievalDetail = { chunk_id: number | null; page_number: number | null; retrieval_score: number; rerank_score: number; retrieval_method: string; retrieval_reason: string; score_components: { bm25?: number; tfidf_cosine?: number; dense_cosine?: number; query_term_coverage?: number; exact_phrase_match?: boolean } };
+type RunDocumentRetrievalDetail = { chunk_id: number | null; page_number: number | null; structure?: { kind?: string; section?: string | null; row_number?: number | null; columns?: string[] }; retrieval_score: number; rerank_score: number; retrieval_method: string; retrieval_reason: string; score_components: { bm25?: number; tfidf_cosine?: number; dense_cosine?: number; query_term_coverage?: number; exact_phrase_match?: boolean } };
 type RunDocumentSource = { document_id: number | null; filename: string; file_type: string; page_numbers: number[]; chunk_count: number; retrieval_details?: RunDocumentRetrievalDetail[]; created_at: string };
 type RunDocumentSources = { run_id: number; documents: RunDocumentSource[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
@@ -716,7 +716,7 @@ export default function Home() {
             <strong>Search results ({documentSearchResults.length})</strong>
             {documentSearchResults.map(result=><article key={result.chunk_id} style={{padding:"9px 0",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
               <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong>{result.filename}</strong><button type="button" onClick={()=>previewDocument(result.document_id,documentSearch)} style={{border:0,borderRadius:6,padding:"5px 8px",background:"#29263d",color:"white"}}>Open</button></div>
-              <small>{result.file_type.toUpperCase()}{result.page_number ? " · Page "+result.page_number : ""}</small>
+              <small>{result.file_type.toUpperCase()}{result.page_number ? " · Page "+result.page_number : ""}{result.structure?.section ? " · "+result.structure.section : ""}{result.structure?.kind === "table_row" ? " · Table row "+(result.structure.row_number ?? "") : ""}</small>
               <p dir="auto" style={{fontSize:13,lineHeight:1.5,margin:"5px 0"}}>{result.snippet}</p>
             </article>)}
           </div>}
@@ -724,7 +724,7 @@ export default function Home() {
             <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong>{documentPreview.filename}</strong><button type="button" onClick={()=>setDocumentPreview(null)}>Close</button></div>
             <small>{documentPreview.chunks.length} indexed sections shown · Preview only</small>
             {documentPreview.chunks.map(chunk=><article key={chunk.id} style={{padding:"10px 0",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
-              <small>Chunk {chunk.id}{chunk.page_number ? " · Page "+chunk.page_number : ""}</small>
+              <small>Chunk {chunk.id}{chunk.page_number ? " · Page "+chunk.page_number : ""}{chunk.structure?.section ? " · "+chunk.structure.section : ""}{chunk.structure?.kind === "table_row" ? " · Table row "+(chunk.structure.row_number ?? "") : ""}</small>
               <p dir="auto" style={{fontSize:13,lineHeight:1.6,whiteSpace:"pre-wrap",margin:"5px 0"}}>{chunk.content}</p>
             </article>)}
           </div>}
@@ -762,7 +762,7 @@ export default function Home() {
             </select>}
             {toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}
           </div>
-          {runDocumentSources.length > 0 && <div className="run-document-sources"><strong>المستندات المستخدمة في هذا التشغيل</strong><ul>{runDocumentSources.map((source,index)=><li key={source.document_id ?? source.filename + index}><span>{source.filename}</span><small>{source.file_type.toUpperCase()} · {source.chunk_count} مقطع{source.page_numbers.length ? " · صفحات: " + source.page_numbers.join(", ") : ""}</small>{source.retrieval_details?.length ? <details className="retrieval-explanations"><summary>ليه Astra اختارت المقاطع دي؟</summary><ol>{source.retrieval_details.map(detail=><li key={detail.chunk_id ?? String(detail.page_number)}><small>Chunk {detail.chunk_id ?? "—"}{detail.page_number ? " · صفحة " + detail.page_number : ""} · relevance {Math.round((detail.rerank_score || 0) * 100)}%</small><p dir="auto">{detail.retrieval_reason}</p></li>)}</ol></details> : null}</li>)}</ul></div>}
+          {runDocumentSources.length > 0 && <div className="run-document-sources"><strong>المستندات المستخدمة في هذا التشغيل</strong><ul>{runDocumentSources.map((source,index)=><li key={source.document_id ?? source.filename + index}><span>{source.filename}</span><small>{source.file_type.toUpperCase()} · {source.chunk_count} مقطع{source.page_numbers.length ? " · صفحات: " + source.page_numbers.join(", ") : ""}</small>{source.retrieval_details?.length ? <details className="retrieval-explanations"><summary>ليه Astra اختارت المقاطع دي؟</summary><ol>{source.retrieval_details.map(detail=><li key={detail.chunk_id ?? String(detail.page_number)}><small>Chunk {detail.chunk_id ?? "—"}{detail.page_number ? " · صفحة " + detail.page_number : ""}{detail.structure?.section ? " · " + detail.structure.section : ""}{detail.structure?.kind === "table_row" ? " · صف " + (detail.structure.row_number ?? "") : ""} · relevance {Math.round((detail.rerank_score || 0) * 100)}%</small><p dir="auto">{detail.retrieval_reason}</p></li>)}</ol></details> : null}</li>)}</ul></div>}
           {toolHistoryNotice ? <p className="tool-history-empty" dir="auto">{toolHistoryNotice}</p> : toolHistory?.tool_executions.length === 0 ? <p className="tool-history-empty">لم يتم تسجيل أي استدعاء أدوات في هذا التشغيل.</p> : <ol className="tool-history-list">{toolHistory?.tool_executions.map(item => <li key={item.id}>
             <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><span className="tool-history-status">{item.status}</span></div>
             <div className="tool-history-meta"><span>الحالة: {item.status}</span><span>{item.verified ? "تم التحقق" : "غير متحقق"}</span><span>المحاولات: {item.attempts}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
