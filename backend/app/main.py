@@ -69,8 +69,11 @@ async def gmail_disconnect(db: AsyncSession = Depends(get_db), user: User = Depe
 
 @app.post("/integrations/gmail/send")
 async def gmail_send(payload: GmailSendRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
-    # This endpoint is an explicit user action. Agent-generated text is never sent automatically.
-    return await send_gmail_message(user.id, [str(address) for address in payload.to], payload.subject, payload.body, db)
+    """Block legacy direct sends; all email delivery must pass through a one-time approval."""
+    raise HTTPException(
+        status_code=409,
+        detail="Direct email sending is disabled. Create an approval at /integrations/gmail/approvals, review the exact message, then approve it to send.",
+    )
 
 
 @app.post("/integrations/gmail/approvals")
