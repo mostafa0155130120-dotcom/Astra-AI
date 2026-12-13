@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +31,22 @@ from docx import Document as DocxDocument
 from openpyxl import load_workbook
 
 logger = logging.getLogger(__name__)
+
+
+def _finish_gmail_execution_trace(approval, status: str, verification: str, **metadata):
+    """Persist a redacted, append-only outcome record for one approved Gmail attempt."""
+    trace = list((approval.payload or {}).get("execution_trace", []))
+    if not trace:
+        return
+    latest = dict(trace[-1])
+    latest.update({
+        "status": status,
+        "verification": verification,
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        **metadata,
+    })
+    trace[-1] = latest
+    approval.payload = {**approval.payload, "execution_trace": trace}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -169,6 +186,18 @@ async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db
     # becomes ambiguous, the same approval cannot be replayed and accidentally duplicate mail.
     approval.approved = True
     approval.action = "gmail.send.processing"
+    execution_trace = list(approval.payload.get("execution_trace", []))
+    execution_trace.append({
+        "tool": "gmail.send",
+        "approval_id": approval.id,
+        "attempt": len(execution_trace) + 1,
+        "risk": policy.risk.value,
+        "external_side_effect": policy.external_side_effect,
+        "status": "processing",
+        "verification": "pending",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    })
+    approval.payload = {**approval.payload, "execution_trace": execution_trace}
     await db.commit()
     try:
         result = await send_gmail_message(
@@ -180,6 +209,13 @@ async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db
         )
     except Exception as exc:
         approval.action = "gmail.send.outcome_unknown"
+        _finish_gmail_execution_trace(
+            approval,
+            "outcome_unknown",
+            "unconfirmed",
+            error_type=type(exc).__name__,
+            automatic_retry=False,
+        )
         await db.commit()
         logger.exception("Approved Gmail send did not return a confirmed result")
         raise HTTPException(
@@ -195,12 +231,22 @@ async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db
         or not result.get("message_id")
     ):
         approval.action = "gmail.send.outcome_unknown"
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        provider_sent_flag = result.get("sent") if isinstance(result, dict) else None
         approval.payload = {**approval.payload, "delivery": {
-            "message_id": result.get("message_id") if isinstance(result, dict) else None,
+            "message_id": message_id,
             "thread_id": result.get("thread_id") if isinstance(result, dict) else None,
             "account": result.get("account") if isinstance(result, dict) else None,
-            "provider_sent_flag": result.get("sent") if isinstance(result, dict) else None,
+            "provider_sent_flag": provider_sent_flag,
         }}
+        _finish_gmail_execution_trace(
+            approval,
+            "outcome_unknown",
+            "unconfirmed",
+            provider_sent_flag=provider_sent_flag,
+            message_id_present=bool(message_id),
+            automatic_retry=False,
+        )
         await db.commit()
         raise HTTPException(
             status_code=502,
@@ -213,6 +259,15 @@ async def approve_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db
         "thread_id": result.get("thread_id"),
         "account": result.get("account"),
     }}
+    _finish_gmail_execution_trace(
+        approval,
+        "completed",
+        "verified",
+        provider_sent_flag=True,
+        message_id_present=True,
+        message_id=result["message_id"],
+        automatic_retry=False,
+    )
     await db.commit()
     return {
         "approval_id": approval.id,
