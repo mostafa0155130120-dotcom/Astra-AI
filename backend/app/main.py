@@ -637,6 +637,10 @@ def _persist_tool_execution_logs(db: AsyncSession, user_id: int, run_id: int, tr
             for key in allowed_details
             if key in item and isinstance(item[key], (str, int, float, bool, type(None)))
         }
+        try:
+            attempts = int(item.get("attempts", 1))
+        except (TypeError, ValueError):
+            attempts = 1
         row = AgentToolExecution(
             user_id=user_id,
             agent_run_id=run_id,
@@ -644,7 +648,7 @@ def _persist_tool_execution_logs(db: AsyncSession, user_id: int, run_id: int, tr
             operation=operation,
             status=status,
             verified=item.get("verified") is True,
-            attempts=max(1, min(int(item.get("attempts", 1)), 10)),
+            attempts=max(1, min(attempts, 10)),
             details=details,
         )
         db.add(row)
