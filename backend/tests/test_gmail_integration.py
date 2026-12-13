@@ -256,6 +256,7 @@ def test_gmail_search_query_defaults_to_recent_inbox_and_supports_unread_and_sen
     assert gmail_search_query("اتشيك على الميل بتاعي") == "in:inbox newer_than:14d"
     assert gmail_search_query("show unread emails") == "in:inbox is:unread newer_than:30d"
     assert gmail_search_query("show sent emails") == "in:sent newer_than:30d"
+    assert gmail_search_query("اقرا ايملات النهارده") == "in:inbox newer_than:1d"
 
 
 def test_gmail_read_request_detection_supports_arabic_and_english():
@@ -263,6 +264,7 @@ def test_gmail_read_request_detection_supports_arabic_and_english():
 
     assert is_gmail_read_request("اتشيك للميل بتاعي")
     assert is_gmail_read_request("Check my inbox")
+    assert is_gmail_read_request("اقرا ايملات النهارده")
     assert not is_gmail_read_request("Write an email to my professor")
 
 
