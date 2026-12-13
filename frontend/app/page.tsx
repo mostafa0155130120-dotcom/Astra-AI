@@ -372,6 +372,7 @@ export default function Home() {
         await loadToolExecutionHistory(latestRun.run_id, accessToken);
       } else {
         setToolHistory(null);
+        setRunDocumentSources([]);
         setToolHistoryNotice("لا يوجد سجل تشغيل مرتبط بهذه المحادثة بعد.");
         setRagDocumentUses([]);
         setRagDocumentNotice("");
@@ -429,6 +430,7 @@ export default function Home() {
     setLoadingConversationId(id);
     setError("");
     setToolHistory(null);
+    setRunDocumentSources([]);
     setToolHistoryNotice("");
     setMessages([]);
     setConversationRuns([]);
