@@ -311,7 +311,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         agents_used = [effective_agent]
         workflow_trace = []
         workflow_status = "completed"
-        quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "unverified_urls": []}
+        quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "snippet_only_citations": [], "unverified_urls": []}
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
