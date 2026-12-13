@@ -51,6 +51,7 @@ class _PageTextParser(HTMLParser):
             return
         if self._in_title:
             self.title_parts.append(value)
+            return
         self.parts.append(value)
 
 
