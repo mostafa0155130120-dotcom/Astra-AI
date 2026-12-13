@@ -86,11 +86,21 @@ def rank_document_chunks(
     limit: int = 6,
     include_all: bool = False,
 ) -> list[dict]:
-    """Hybrid lexical retrieval: BM25 + TF-IDF cosine, RRF fusion, and MMR diversity."""
+    """Hybrid lexical retrieval with RRF candidate fusion, feature reranking, and MMR diversity."""
     if not chunks or limit <= 0:
         return []
     if include_all:
-        return chunks[:limit]
+        return [
+            {
+                **item,
+                "retrieval_score": 1.0,
+                "rerank_score": 1.0,
+                "retrieval_method": "full_document_summary",
+                "retrieval_reason": "Included to preserve full-document summary coverage.",
+                "score_components": {"coverage": 1.0, "phrase_match": 0.0},
+            }
+            for item in chunks[:limit]
+        ]
 
     query_terms = tokenize(query)
     if not query_terms:
@@ -103,46 +113,87 @@ def rank_document_chunks(
     query_vector = {term: float(count) for term, count in query_counts.items()}
     query_norm = math.sqrt(sum(value * value for value in query_vector.values())) or 1.0
     query_vector = {term: value / query_norm for term, value in query_vector.items()}
-    dense_scores = [_cosine_sparse(query_vector, vector) for vector in vectors]
+    cosine_scores = [_cosine_sparse(query_vector, vector) for vector in vectors]
 
     bm25_order = sorted(range(len(chunks)), key=lambda i: (-bm25[i], i))
-    cosine_order = sorted(range(len(chunks)), key=lambda i: (-dense_scores[i], i))
+    cosine_order = sorted(range(len(chunks)), key=lambda i: (-cosine_scores[i], i))
     bm25_rank = {index: rank + 1 for rank, index in enumerate(bm25_order) if bm25[index] > 0}
-    cosine_rank = {index: rank + 1 for rank, index in enumerate(cosine_order) if dense_scores[index] > 0}
+    cosine_rank = {index: rank + 1 for rank, index in enumerate(cosine_order) if cosine_scores[index] > 0}
 
-    fused = []
     query_text = " ".join((query or "").lower().split())
+    candidates = []
+    max_bm25 = max(bm25, default=0.0) or 1.0
     for index, item in enumerate(chunks):
-        score = (1 / (60 + bm25_rank[index]) if index in bm25_rank else 0.0)
-        score += (1 / (60 + cosine_rank[index]) if index in cosine_rank else 0.0)
+        rrf_score = (1 / (60 + bm25_rank[index]) if index in bm25_rank else 0.0)
+        rrf_score += (1 / (60 + cosine_rank[index]) if index in cosine_rank else 0.0)
+        if rrf_score <= 0:
+            continue
+
         content = " ".join((item.get("content", "") or "").lower().split())
-        if query_text and len(query_text) > 3 and query_text in content:
-            score += 0.01
-        if score > 0:
-            fused.append((score, index, item))
+        present_terms = set(query_terms) & set(tokenized[index])
+        coverage = len(present_terms) / max(len(set(query_terms)), 1)
+        phrase_match = bool(query_text and len(query_text) > 3 and query_text in content)
+        bm25_normalized = bm25[index] / max_bm25
+        cosine_normalized = max(0.0, min(1.0, cosine_scores[index]))
+        # A lightweight second-stage reranker combines lexical relevance, term coverage,
+        # and exact-phrase evidence. It deliberately does not claim semantic embedding search.
+        rerank_score = (
+            0.30 * bm25_normalized
+            + 0.25 * cosine_normalized
+            + 0.30 * coverage
+            + 0.15 * float(phrase_match)
+        )
+        candidates.append({
+            **item,
+            "retrieval_score": round(rrf_score, 6),
+            "rerank_score": round(rerank_score, 6),
+            "retrieval_method": "hybrid_bm25_tfidf_rrf_rerank_mmr",
+            "score_components": {
+                "bm25": round(bm25_normalized, 4),
+                "tfidf_cosine": round(cosine_normalized, 4),
+                "query_term_coverage": round(coverage, 4),
+                "exact_phrase_match": phrase_match,
+            },
+            "retrieval_reason": (
+                f"Matched {len(present_terms)} of {len(set(query_terms))} query terms"
+                + ("; exact phrase found" if phrase_match else "")
+                + "; reranked using BM25, TF-IDF, and query coverage."
+            ),
+        })
 
     # Maximal Marginal Relevance discourages returning near-duplicate chunks.
     selected = []
-    remaining = fused[:]
+    remaining = candidates[:]
     while remaining and len(selected) < limit:
         best_position = 0
         best_value = float("-inf")
-        for position, (relevance, index, item) in enumerate(remaining):
+        for position, candidate in enumerate(remaining):
+            index = chunks.index(next(
+                original for original in chunks
+                if original is candidate or (
+                    original.get("document_id") == candidate.get("document_id")
+                    and original.get("chunk_id") == candidate.get("chunk_id")
+                    and original.get("content") == candidate.get("content")
+                )
+            ))
             redundancy = max(
-                (_jaccard(set(tokenized[index]), set(tokenized[chosen_index])) for _, chosen_index, _ in selected),
+                (
+                    _jaccard(set(tokenized[index]), set(tokenized[chosen_index]))
+                    for _, chosen_index, _ in selected
+                ),
                 default=0.0,
             )
-            value = 0.82 * relevance - 0.18 * redundancy
+            value = 0.82 * candidate["rerank_score"] - 0.18 * redundancy
             if value > best_value:
                 best_value = value
                 best_position = position
-        selected.append(remaining.pop(best_position))
+        candidate = remaining.pop(best_position)
+        original_index = next(
+            i for i, original in enumerate(chunks)
+            if original.get("document_id") == candidate.get("document_id")
+            and original.get("chunk_id") == candidate.get("chunk_id")
+            and original.get("content") == candidate.get("content")
+        )
+        selected.append((candidate["rerank_score"], original_index, candidate))
 
-    return [
-        {
-            **item,
-            "retrieval_score": round(score, 6),
-            "retrieval_method": "hybrid_bm25_tfidf_rrf_mmr",
-        }
-        for score, _, item in selected
-    ]
+    return [item for _, _, item in selected]
