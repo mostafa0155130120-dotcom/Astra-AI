@@ -1,0 +1,110 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app import main as main_module
+
+
+class FakeApprovalDb:
+    def __init__(self, approval):
+        self.approval = approval
+        self.commits = 0
+
+    async def scalar(self, statement):
+        return self.approval
+
+    async def commit(self):
+        self.commits += 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider_result",
+    [
+        {"sent": False, "message_id": "provider-id"},
+        {"sent": True, "message_id": None},
+        {"sent": True},
+        None,
+    ],
+)
+async def test_gmail_unverifiable_provider_result_is_not_reported_as_sent(
+    monkeypatch, provider_result
+):
+    approval = SimpleNamespace(
+        id=41,
+        user_id=8,
+        action="gmail.send",
+        approved=None,
+        created_at=datetime.now(timezone.utc),
+        payload={
+            "to": ["recipient@example.com"],
+            "subject": "Hello",
+            "body": "Approved draft",
+        },
+    )
+    db = FakeApprovalDb(approval)
+    calls = 0
+
+    async def fake_send(*args):
+        nonlocal calls
+        calls += 1
+        return provider_result
+
+    monkeypatch.setattr(main_module, "send_gmail_message", fake_send)
+    monkeypatch.setattr(main_module, "is_gmail_approval_expired", lambda created_at: False)
+
+    with pytest.raises(HTTPException) as error:
+        await main_module.approve_gmail_send(41, db, SimpleNamespace(id=8))
+
+    assert error.value.status_code == 502
+    assert approval.action == "gmail.send.outcome_unknown"
+    assert approval.approved is True
+    assert calls == 1
+
+    with pytest.raises(HTTPException) as replay_error:
+        await main_module.approve_gmail_send(41, db, SimpleNamespace(id=8))
+
+    assert replay_error.value.status_code == 409
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_gmail_verified_provider_result_records_message_id(monkeypatch):
+    approval = SimpleNamespace(
+        id=42,
+        user_id=8,
+        action="gmail.send",
+        approved=None,
+        created_at=datetime.now(timezone.utc),
+        payload={
+            "to": ["recipient@example.com"],
+            "subject": "Hello",
+            "body": "Approved draft",
+        },
+    )
+    db = FakeApprovalDb(approval)
+
+    async def fake_send(*args):
+        return {
+            "sent": True,
+            "message_id": "provider-message-42",
+            "thread_id": "thread-42",
+            "account": "owner@example.com",
+        }
+
+    monkeypatch.setattr(main_module, "send_gmail_message", fake_send)
+    monkeypatch.setattr(main_module, "is_gmail_approval_expired", lambda created_at: False)
+
+    result = await main_module.approve_gmail_send(42, db, SimpleNamespace(id=8))
+
+    assert result["status"] == "sent"
+    assert result["verified"] is True
+    assert result["verification"] == {
+        "provider_sent": True,
+        "message_id_present": True,
+        "approval_consumed": True,
+    }
+    assert approval.action == "gmail.send.sent"
+    assert approval.payload["delivery"]["message_id"] == "provider-message-42"
