@@ -49,7 +49,7 @@ def _finish_gmail_execution_trace(approval, status: str, verification: str, **me
     approval.payload = {**approval.payload, "execution_trace": trace}
 
 def _ensure_agent_run_conversation_column(sync_connection):
-    """Add the nullable conversation link to databases created before this feature."""
+    """Apply additive schema updates for conversation and RAG source history."""
     inspector = inspect(sync_connection)
     columns = {column["name"] for column in inspector.get_columns("agent_runs")}
     if "conversation_id" not in columns:
@@ -61,6 +61,16 @@ def _ensure_agent_run_conversation_column(sync_connection):
         "CREATE INDEX IF NOT EXISTS ix_agent_runs_conversation_id "
         "ON agent_runs (conversation_id)"
     ))
+
+    source_columns = {
+        column["name"]
+        for column in inspect(sync_connection).get_columns("agent_run_document_sources")
+    }
+    if "retrieval_details" not in source_columns:
+        sync_connection.execute(text(
+            "ALTER TABLE agent_run_document_sources "
+            "ADD COLUMN retrieval_details JSON NOT NULL DEFAULT '[]'"
+        ))
 
 
 @asynccontextmanager
@@ -717,10 +727,21 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
                 "file_type": str(item.get("file_type", ""))[:20],
                 "chunk_ids": set(),
                 "pages": set(),
+                "retrieval_details": [],
             })
             entry["chunk_ids"].add(item.get("chunk_id"))
             if isinstance(item.get("page_number"), int):
                 entry["pages"].add(item["page_number"])
+            if len(entry["retrieval_details"]) < 20:
+                entry["retrieval_details"].append({
+                    "chunk_id": item.get("chunk_id"),
+                    "page_number": item.get("page_number"),
+                    "retrieval_score": item.get("retrieval_score", 0.0),
+                    "rerank_score": item.get("rerank_score", 0.0),
+                    "retrieval_method": str(item.get("retrieval_method", "hybrid"))[:80],
+                    "retrieval_reason": str(item.get("retrieval_reason", "Matched the retrieval query."))[:240],
+                    "score_components": item.get("score_components", {}),
+                })
         for document_id, entry in grouped_uses.items():
             db.add(AgentRunDocumentSource(
                 user_id=user_id,
@@ -730,6 +751,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
                 file_type=entry["file_type"],
                 chunk_count=len(entry["chunk_ids"]),
                 page_numbers=sorted(entry["pages"]),
+                retrieval_details=entry["retrieval_details"],
             ))
     excerpts = []
     source_map = {}
@@ -740,10 +762,21 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": item["file_type"],
             "page_numbers": set(),
             "chunk_ids": set(),
+            "retrieval_details": [],
         })
         if item["page_number"] is not None:
             source["page_numbers"].add(item["page_number"])
         source["chunk_ids"].add(item["chunk_id"])
+        if len(source["retrieval_details"]) < 20:
+            source["retrieval_details"].append({
+                "chunk_id": item.get("chunk_id"),
+                "page_number": item.get("page_number"),
+                "retrieval_score": item.get("retrieval_score", 0.0),
+                "rerank_score": item.get("rerank_score", 0.0),
+                "retrieval_method": item.get("retrieval_method", "hybrid"),
+                "retrieval_reason": item.get("retrieval_reason", "Matched the retrieval query."),
+                "score_components": item.get("score_components", {}),
+            })
         content = item["content"]
         if item["file_type"] in {"csv", "xlsx"}:
             try:
@@ -767,6 +800,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": item["file_type"],
             "page_numbers": sorted(item["page_numbers"]),
             "chunk_count": len(item["chunk_ids"]),
+            "retrieval_details": item["retrieval_details"],
         }
         for item in source_map.values()
     ]
@@ -980,6 +1014,7 @@ async def agent_run_document_sources(
                 "file_type": row.file_type,
                 "page_numbers": row.page_numbers or [],
                 "chunk_count": row.chunk_count,
+                "retrieval_details": row.retrieval_details or [],
                 "created_at": row.created_at,
             }
             for row in rows
