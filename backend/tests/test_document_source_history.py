@@ -112,3 +112,84 @@ async def test_document_source_history_hides_another_users_run():
         await main_module.agent_run_document_sources(55, db, SimpleNamespace(id=99))
     assert error.value.status_code == 404
     assert db.scalars_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_document_content_search_is_owner_scoped_and_returns_short_snippets():
+    chunk = SimpleNamespace(
+        id=88, document_id=7, page_number=4,
+        content=("prefix " * 30) + "needle appears here" + (" suffix" * 30),
+    )
+
+    class SearchDb:
+        statement = None
+
+        async def execute(self, statement):
+            self.statement = statement
+            return FakeRows([(chunk, "guide.pdf", "pdf")])
+
+    db = SearchDb()
+    result = await main_module.search_document_content("needle", 500, db, SimpleNamespace(id=31))
+
+    assert result["query"] == "needle"
+    assert len(result["results"]) == 1
+    assert result["results"][0]["document_id"] == 7
+    assert result["results"][0]["filename"] == "guide.pdf"
+    assert "needle" in result["results"][0]["snippet"]
+    assert len(result["results"][0]["snippet"]) <= 222
+    sql = str(db.statement)
+    assert "document_chunks.user_id" in sql
+    assert "user_documents.user_id" in sql
+    assert "document_chunks.content" in sql
+    assert db.statement._limit_clause.value == 50
+
+
+@pytest.mark.asyncio
+async def test_document_content_search_requires_two_characters_and_empty_query_is_safe():
+    db = FakeDocumentDb()
+    assert await main_module.search_document_content("  ", 50, db, SimpleNamespace(id=31)) == {
+        "query": "", "results": []
+    }
+    with pytest.raises(HTTPException) as error:
+        await main_module.search_document_content("x", 50, db, SimpleNamespace(id=31))
+    assert error.value.status_code == 422
+    assert db.scalar_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_document_preview_is_owner_scoped_and_limits_chunk_content():
+    document = SimpleNamespace(id=7, filename="guide.pdf", file_type="pdf")
+    chunk = SimpleNamespace(id=91, page_number=2, content="private chunk text " * 100)
+
+    class PreviewDb:
+        async def scalar(self, statement):
+            return document
+
+        async def scalars(self, statement):
+            self.statement = statement
+            return FakeRows([chunk])
+
+    db = PreviewDb()
+    result = await main_module.preview_document_chunks(7, "", 0, 500, db, SimpleNamespace(id=31))
+    assert result["filename"] == "guide.pdf"
+    assert len(result["chunks"]) == 1
+    assert len(result["chunks"][0]["content"]) == 1200
+    assert result["limit"] == 100
+    assert "document_chunks.user_id" in str(db.statement)
+
+
+@pytest.mark.asyncio
+async def test_document_preview_hides_another_users_document():
+    class ForeignDocumentDb:
+        async def scalar(self, statement):
+            self.statement = statement
+            return None
+
+        async def scalars(self, statement):
+            raise AssertionError("Chunks must not be queried for a foreign document")
+
+    db = ForeignDocumentDb()
+    with pytest.raises(HTTPException) as error:
+        await main_module.preview_document_chunks(7, "", 0, 50, db, SimpleNamespace(id=99))
+    assert error.value.status_code == 404
+    assert "user_documents.user_id" in str(db.statement)
