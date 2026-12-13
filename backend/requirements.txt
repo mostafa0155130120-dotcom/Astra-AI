@@ -17,3 +17,4 @@ python-docx>=1.1,<2
 ddgs>=9.16.1,<10
 openpyxl>=3.1,<4
 cryptography>=43,<47
+playwright>=1.50,<2

@@ -88,3 +88,10 @@ def test_arabic_gmail_mailbox_check_routes_to_email_agent():
 
 def test_english_gmail_inbox_check_routes_to_email_agent():
     assert route({"message": "Please check my inbox"}) == "email"
+
+def test_interactive_website_action_routes_to_browser():
+    assert route({"message":"افتح الموقع واضغط على زر التسجيل"}) == "browser"
+
+
+def test_browser_url_request_routes_to_browser():
+    assert route({"message":"Open https://example.com and click the Continue button"}) == "browser"

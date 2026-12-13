@@ -9,8 +9,8 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution
-from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution, BrowserSessionRecord
+from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest, BrowserSessionCreate
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
 from app.agents.memory_context import retrieve_memory_context
@@ -21,6 +21,8 @@ from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from app.integrations.gmail import (build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
 from app.agents.tool_registry import get_tool_policy
+from app.agents.browser_automation import validate_target_url, BrowserPolicyError
+from app.agents.browser_api import router as browser_api_router, BrowserPlanRequest, create_browser_action_plan
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -33,6 +35,23 @@ from docx import Document as DocxDocument
 from openpyxl import load_workbook
 
 logger = logging.getLogger(__name__)
+
+
+def _is_interactive_browser_request(message: str) -> bool:
+    """Distinguish requested page interaction from read-only URL summarization."""
+    text = " ".join((message or "").lower().split())
+    terms = (
+        "click", "press the button", "fill the form", "type into", "submit the form",
+        "select the option", "add to cart", "checkout", "book this", "reserve this",
+        "sign in", "log in", "create an account", "change the setting",
+        "اضغط", "دوس", "اكتب في", "املأ", "املى", "املئ", "ابعت النموذج",
+        "قدم الطلب", "احجز", "اشتري", "اشترى", "ضيف للسلة", "سجل دخول",
+        "سجّل دخول", "غير الإعداد", "غيّر الإعداد",
+    )
+    return any(term in text for term in terms)
+
+
+
 
 
 def _finish_gmail_execution_trace(approval, status: str, verification: str, **metadata):
@@ -97,6 +116,107 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Authorization","Content-Type"])
+app.include_router(browser_api_router)
+
+
+
+@app.post("/browser/sessions")
+async def create_browser_session(
+    payload: BrowserSessionCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Persist a user-scoped browser session request without starting a live browser."""
+    normalized_domains = []
+    try:
+        for raw_domain in payload.allowed_domains:
+            domain = raw_domain.strip().lower().rstrip(".")
+            if not domain or len(domain) > 253 or any(char in domain for char in "/:*@?#") or "*" in domain:
+                raise BrowserPolicyError("Enter hostnames only, without paths or wildcards.")
+            validate_target_url(f"https://{domain}", {domain})
+            domain = domain.encode("idna").decode("ascii")
+            if domain not in normalized_domains:
+                normalized_domains.append(domain)
+    except (BrowserPolicyError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    provider_ready = bool(
+        settings.browserbase_enabled
+        and settings.browserbase_api_key
+        and settings.browserbase_project_id
+    )
+    session = BrowserSessionRecord(
+        user_id=user.id,
+        allowed_domains=normalized_domains,
+        status="ready" if provider_ready else "provider_not_configured",
+    )
+    db.add(session)
+    await db.commit()
+    await db.refresh(session)
+    return {
+        "session_id": session.id,
+        "status": session.status,
+        "allowed_domains": session.allowed_domains,
+        "can_execute": provider_ready,
+        "message": (
+            "Approved domains saved. Cloud browser runs are available after an action is explicitly approved."
+            if provider_ready
+            else "Session settings saved. A remote browser provider is not configured, so no website has been opened and no actions can run yet."
+        ),
+    }
+
+
+@app.get("/browser/sessions")
+async def list_browser_sessions(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """List only the authenticated user's browser session records."""
+    rows = await db.scalars(
+        select(BrowserSessionRecord)
+        .where(BrowserSessionRecord.user_id == user.id)
+        .order_by(BrowserSessionRecord.created_at.desc())
+        .limit(50)
+    )
+    return [
+        {
+            "session_id": row.id,
+            "status": row.status,
+            "allowed_domains": row.allowed_domains or [],
+            "can_execute": bool(
+                settings.browserbase_enabled
+                and settings.browserbase_api_key
+                and settings.browserbase_project_id
+                and row.status != "closed"
+            ),
+            "created_at": row.created_at,
+            "closed_at": row.closed_at,
+        }
+        for row in rows
+    ]
+
+
+@app.delete("/browser/sessions/{session_id}")
+async def close_browser_session(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Close the caller's session record; never reveal another user's records."""
+    session = await db.scalar(
+        select(BrowserSessionRecord).where(
+            BrowserSessionRecord.id == session_id,
+            BrowserSessionRecord.user_id == user.id,
+        )
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Browser session not found")
+    if session.status != "closed":
+        session.status = "closed"
+        session.closed_at = datetime.now(timezone.utc)
+        await db.commit()
+    return {"session_id": session.id, "status": "closed", "can_execute": False}
+
 
 @app.post("/integrations/gmail/connect")
 async def gmail_connect(user: User = Depends(current_user)):
@@ -1217,6 +1337,53 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         quality_checks = {"status": "not_applicable", "sources_checked": 0, "citations_found": 0, "invalid_citations": [], "snippet_only_citations": [], "unverified_urls": []}
         task_creation = {"status": "not_requested", "created_count": 0, "tasks": []}
         email_approval = None
+        browser_plan = None
+        if effective_agent == "browser" and _is_interactive_browser_request(payload.message):
+            if not payload.browser_session_id:
+                answer = (
+                    "I can prepare an interactive browser plan, but first add the website hostname "
+                    "in the Browser access panel and select that browser configuration. "
+                    "No page has been opened and no action has been performed."
+                )
+            else:
+                try:
+                    browser_plan = await create_browser_action_plan(
+                        BrowserPlanRequest(
+                            session_id=payload.browser_session_id,
+                            instruction=payload.message,
+                        ),
+                        db,
+                        user,
+                    )
+                    answer = (
+                        "I prepared a browser action plan for your request. Review it in the Browser access panel. "
+                        "Nothing has been executed; every click, form entry, selection, or key press still needs your approval."
+                    )
+                except HTTPException as browser_plan_error:
+                    answer = (
+                        "I couldn't prepare the browser plan: "
+                        + str(browser_plan_error.detail)
+                        + ". No browser action was executed."
+                    )
+            run.agent = "browser"
+            run.status = "completed"
+            run.output_text = answer
+            db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
+            await db.commit()
+            return {
+                "run_id": run_id,
+                "conversation_id": conversation.id,
+                "agent": "browser",
+                "agents_used": ["browser"],
+                "workflow_trace": [],
+                "tool_trace": [],
+                "workflow_status": "completed",
+                "quality_checks": quality_checks,
+                "task_creation": task_creation,
+                "email_approval": None,
+                "browser_plan": browser_plan,
+                "response": answer,
+            }
         native_answer = await execute_native_agent(
             effective_agent, payload.message, user.id, db, trace=tool_trace
         )
@@ -1395,7 +1562,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         run.output_text = answer
         db.add(Message(conversation_id=conversation.id, role="assistant", content=answer))
         await db.commit()
-        return {"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"email_approval":email_approval,"response":answer}
+        return {"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,"agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,"workflow_status":workflow_status,"quality_checks":quality_checks,"task_creation":task_creation,"email_approval":email_approval,"browser_plan":browser_plan,"response":answer}
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()

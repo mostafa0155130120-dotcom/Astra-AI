@@ -16,6 +16,7 @@ class TokenResponse(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     conversation_id: int | None = None
+    browser_session_id: int | None = None
     selected_agent: Literal["auto", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"] = "auto"
 
 class TaskCreate(BaseModel):
@@ -31,3 +32,15 @@ class GmailSendRequest(BaseModel):
     to: list[EmailStr] = Field(min_length=1, max_length=20)
     subject: str = Field(min_length=1, max_length=998)
     body: str = Field(min_length=1, max_length=50000)
+
+
+class BrowserSessionCreate(BaseModel):
+    allowed_domains: list[str] = Field(min_length=1, max_length=10)
+
+
+class BrowserSessionResponse(BaseModel):
+    session_id: int
+    status: str
+    allowed_domains: list[str]
+    can_execute: bool = False
+    message: str

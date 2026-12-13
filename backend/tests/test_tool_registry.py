@@ -46,3 +46,23 @@ def test_unknown_tools_fail_closed_and_require_approval():
 
 def test_tool_lookup_is_case_and_whitespace_normalized():
     assert get_tool_policy(" Gmail.Send ") == get_tool_policy("gmail.send")
+
+
+def test_browser_read_only_actions_are_registered_for_automatic_execution():
+    for name in ("browser.navigate", "browser.snapshot", "browser.scroll"):
+        policy = get_tool_policy(name)
+        assert policy is not None
+        assert policy.risk is ToolRisk.LOW
+        assert can_execute_automatically(name) is True
+
+
+def test_browser_interactions_require_explicit_approval():
+    for name in ("browser.click", "browser.fill", "browser.select_option", "browser.press"):
+        policy = get_tool_policy(name)
+        assert policy is not None
+        assert policy.risk is ToolRisk.MEDIUM
+        assert policy.external_side_effect is True
+        assert policy.requires_approval is True
+        assert can_execute_automatically(name) is False
+        assert can_execute_with_explicit_intent(name, explicit_intent=True) is False
+        assert requires_explicit_approval(name) is True
