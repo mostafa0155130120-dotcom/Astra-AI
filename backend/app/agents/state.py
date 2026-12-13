@@ -13,3 +13,4 @@ class AstraState(TypedDict, total=False):
     workflow_trace: list[dict[str, str]]
     workflow_status: str
     quality_checks: dict
+    research_sources: list[dict[str, str]]
