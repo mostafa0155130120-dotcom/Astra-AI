@@ -61,7 +61,8 @@ async def test_task_completion_updates_only_the_matching_user_task():
     db = FakeDb(existing_task=task)
     response = await execute_native_agent("task", "complete task 12", 7, db)
     assert task.status == "completed"
-    assert db.commits == 1
+    assert db.commits == 0
+    assert db.flushes == 1
     assert "Task #12 completed" in response
 
 
@@ -71,7 +72,8 @@ async def test_memory_save_persists_content_for_current_user():
     response = await execute_native_agent(
         "memory", "remember that my project is Astra AI", 9, db
     )
-    assert db.commits == 1
+    assert db.commits == 0
+    assert db.flushes == 1
     assert db.item.content == "my project is Astra AI"
     assert db.item.user_id == 9
     assert "saved" in response.lower()
