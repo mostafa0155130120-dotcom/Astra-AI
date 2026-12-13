@@ -2,7 +2,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Task, Memory
-from app.agents.tool_registry import can_execute_automatically
+from app.agents.tool_registry import can_execute_automatically, can_execute_with_explicit_intent
 
 
 def _uses_arabic(message: str) -> bool:
@@ -85,7 +85,7 @@ async def execute_native_agent(
 
         delete_match = re.search(r"(?:delete|remove|cancel)\s+task\s+#?\s*(\d+)|(?:احذف|امسح|الغِ|الغي)\s+(?:المهمة|مهمة)\s*#?\s*(\d+)", lowered)
         if delete_match:
-            if not can_execute_automatically("task.delete"):
+            if not can_execute_with_explicit_intent("task.delete", explicit_intent=True):
                 raise PermissionError("Task deletion is not permitted by the tool policy.")
             task_id = int(delete_match.group(1) or delete_match.group(2))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
@@ -143,7 +143,7 @@ async def execute_native_agent(
 
         delete_match = re.search(r"(?:delete|remove|forget)\s+memory\s+#?\s*(\d+)|(?:احذف|امسح|انسى|انسَ)\s+(?:الذاكرة|المعلومة|ذكرى)\s*#?\s*(\d+)", lowered)
         if delete_match:
-            if not can_execute_automatically("memory.delete"):
+            if not can_execute_with_explicit_intent("memory.delete", explicit_intent=True):
                 raise PermissionError("Memory deletion is not permitted by the tool policy.")
             memory_id = int(delete_match.group(1) or delete_match.group(2))
             item = await db.scalar(select(Memory).where(Memory.id == memory_id, Memory.user_id == user_id))
