@@ -151,3 +151,17 @@ async def send_gmail_message(user_id: int, to: list[str], subject: str, body: st
             raise HTTPException(status_code=502, detail="Gmail could not send the message")
         data = response.json()
         return {"sent": True, "message_id": data.get("id"), "thread_id": data.get("threadId"), "account": connection.email}
+
+
+
+def is_gmail_approval_expired(created_at, now=None) -> bool:
+    """Expire unsent Gmail approvals after 30 minutes; naive DB timestamps are UTC."""
+    from datetime import datetime, timedelta, timezone
+
+    current = now or datetime.now(timezone.utc)
+    created = created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current - created > timedelta(minutes=30)
