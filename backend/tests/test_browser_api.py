@@ -119,9 +119,10 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
         def __init__(self, api_key, project_id):
             captured["configured"] = bool(api_key and project_id)
 
-        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes):
+        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes, cookie_policy):
             captured["user_id"] = user_id
             captured["approved_indexes"] = approved_action_indexes
+            captured["cookie_policy"] = cookie_policy
             return BrowserbaseRunReceipt(
                 provider="browserbase",
                 provider_session_id="remote-1",
@@ -156,6 +157,7 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
     assert db.commits == 1
     assert captured["approved_indexes"] == {0}
     assert captured["user_id"] == "5"
+    assert captured["cookie_policy"] == "reject_optional"
 
 @pytest.mark.asyncio
 async def test_browser_approval_can_be_rejected_without_running_provider():
