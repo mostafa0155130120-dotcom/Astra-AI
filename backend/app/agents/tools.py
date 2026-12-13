@@ -57,6 +57,7 @@ async def execute_native_agent(
             elif any(k in lowered for k in ["completed", "finished", "المنجزة", "المكتملة"]):
                 query = query.where(Task.status == "completed")
             tasks = list(await db.scalars(query))
+            record("task.list", "list", "completed", True)
             if not tasks:
                 return _localized(text, "مفيش مهام مطابقة لطلبك.", "There are no tasks matching that request.")
             heading = _localized(text, "مهامك:", "Your tasks:")
@@ -136,6 +137,7 @@ async def execute_native_agent(
                 raise PermissionError("Memory reading is not permitted by the tool policy.")
             rows = await db.scalars(select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50))
             memories = list(rows)
+            record("memory.list", "list", "completed", True)
             if not memories:
                 return _localized(text, "لسه مفيش معلومات محفوظة.", "There are no saved memories yet.")
             heading = _localized(text, "المعلومات المحفوظة:", "Saved information:")
@@ -186,6 +188,7 @@ async def execute_native_agent(
         terms = [word for word in re.findall(r"[\w\u0600-\u06FF]+", text) if len(word) > 2]
         query = select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(50)
         rows = list(await db.scalars(query))
+        record("memory.read", "search", "completed", True)
         matches = [item for item in rows if any(term.lower() in item.content.lower() for term in terms)]
         if not matches:
             return _localized(text, "ملقتش معلومة محفوظة مرتبطة بسؤالك. تقدر تحفظ معلومة بقول «افتكر إن ...».", "I could not find a saved memory related to your question. Say “remember that …” to save one.")
