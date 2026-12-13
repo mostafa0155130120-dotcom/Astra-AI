@@ -57,7 +57,7 @@ async def test_retrieve_document_context_returns_grouped_source_metadata(monkeyp
         "filename": "guide.pdf",
         "file_type": "pdf",
         "page_numbers": [2, 3],
-        "chunks_used": 2,
+        "chunk_count": 2,
     }
     assert sources[1]["filename"] == "metrics.csv"
     assert sources[1]["page_numbers"] == []
