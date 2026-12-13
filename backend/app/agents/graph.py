@@ -79,7 +79,7 @@ def extract_url(message: str) -> str | None:
 
 def _matches_intent(text: str, keyword: str) -> bool:
     """Match English intent phrases as whole words; allow Arabic phrase containment."""
-    if any("\\u0600" <= char <= "\\u06FF" for char in keyword):
+    if any("\u0600" <= char <= "\u06FF" for char in keyword):
         return keyword in text
     return re.search(
         rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])",
