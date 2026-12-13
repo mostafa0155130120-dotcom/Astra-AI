@@ -201,6 +201,11 @@ class BrowserbaseProvider:
                 verified = False
                 note = "The browser provider completed the requested interaction."
                 try:
+                    if action.kind is not BrowserActionKind.NAVIGATE:
+                        if not page.url.startswith("https://"):
+                            raise BrowserPolicyError("Navigate to an approved website before interacting with its page.")
+                        validate_target_url(page.url, normalized_domains)
+
                     if action.kind is BrowserActionKind.NAVIGATE:
                         await page.goto(action.url, wait_until="domcontentloaded", timeout=15_000)
                     elif action.kind is BrowserActionKind.SNAPSHOT:
