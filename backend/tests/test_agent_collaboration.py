@@ -26,6 +26,7 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
     calls = []
 
     async def fake_collect(query):
+        assert "Astra AI backend uses FastAPI" not in query
         calls.append(("search", query))
         return [{
             "title": "Research source",
@@ -60,10 +61,8 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
 
     result = await graph.ainvoke({
         "user_id": "7",
-        "message": (
-            "Research the latest AI agent trends and create an action plan"
-            "\n\nRelevant long-term memory context: Astra AI backend uses FastAPI."
-        ),
+        "message": "Research the latest AI agent trends and create an action plan",
+        "memory_context": "Relevant saved memory: Astra AI backend uses FastAPI.",
         "selected_agent": "coordinator",
     })
 
