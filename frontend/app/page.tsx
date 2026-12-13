@@ -726,7 +726,7 @@ export default function Home() {
     e.preventDefault(); if(!input.trim() || busy || loadingConversationId !== null) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
-      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,browser_session_id:browserSelectedSessionId || null})});
       const data=await readApiResponse(res);
       if (!res.ok) {
         const failedRunId = Number(res.headers.get("X-Agent-Run-ID"));
@@ -767,6 +767,13 @@ export default function Home() {
       setConversationId(data.conversation_id);
       sessionStorage.setItem("astra_active_conversation_id", String(data.conversation_id));
       await refreshConversations(token);
+      if (data.browser_plan?.actions?.length) {
+        setBrowserPlan(data.browser_plan.actions as BrowserActionDraft[]);
+        setBrowserPlanInstruction(message);
+        setBrowserApprovals({});
+        setBrowserRunResult(null);
+        setBrowserNotice("Astra prepared a review-only browser plan from your chat request. "+(data.browser_plan.explanation || "Review the steps and approve each state-changing action before execution."));
+      }
       setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
@@ -834,7 +841,7 @@ export default function Home() {
 
           <div style={{borderTop:"1px solid rgba(255,255,255,.08)",marginTop:12,paddingTop:12}}>
             <strong style={{fontSize:13}}>Manual browser run builder</strong>
-            <p style={{fontSize:11,color:"#aaa6c2",margin:"5px 0 10px"}}>Build one temporary sequence. Astra will ask you to approve every click, form fill, selection, or key press before the sequence can run.</p>
+            <p style={{fontSize:11,color:"#aaa6c2",margin:"5px 0 10px"}}>Build one temporary sequence, or ask for an interactive browser task in the main chat while this configuration is selected. Astra will prepare a plan only; every click, form fill, selection, or key press needs your approval.</p>
             <select aria-label="Browser configuration" value={browserSelectedSessionId} onChange={e=>{setBrowserSelectedSessionId(e.target.value?Number(e.target.value):"");setBrowserApprovals({});setBrowserRunResult(null);}} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",marginBottom:10}}>
               <option value="">Choose an approved website list</option>
               {browserSessions.filter(s=>s.status!=="closed").map(s=><option key={s.session_id} value={s.session_id}>#{s.session_id} · {s.allowed_domains.join(", ")} {s.can_execute?"(ready)":"(not configured)"}</option>)}
