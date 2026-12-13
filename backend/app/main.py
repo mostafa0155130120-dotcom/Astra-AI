@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, RAGDocumentUse, GmailConnection, Approval, AgentToolExecution
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
@@ -847,6 +847,42 @@ async def get_agent_tool_executions(
                 "verified": row.verified,
                 "attempts": row.attempts,
                 "details": row.details or {},
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ],
+    }
+
+
+@app.get("/agent-runs/{run_id}/document-sources")
+async def agent_run_document_sources(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    run = await db.scalar(
+        select(AgentRun).where(AgentRun.id == run_id, AgentRun.user_id == user.id)
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    rows = await db.scalars(
+        select(AgentRunDocumentSource)
+        .where(
+            AgentRunDocumentSource.agent_run_id == run_id,
+            AgentRunDocumentSource.user_id == user.id,
+        )
+        .order_by(AgentRunDocumentSource.created_at.asc(), AgentRunDocumentSource.id.asc())
+        .limit(50)
+    )
+    return {
+        "run_id": run_id,
+        "document_sources": [
+            {
+                "document_id": row.document_id,
+                "filename": row.filename,
+                "file_type": row.file_type,
+                "page_numbers": row.page_numbers or [],
+                "chunk_count": row.chunk_count,
                 "created_at": row.created_at,
             }
             for row in rows
