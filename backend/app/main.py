@@ -14,7 +14,7 @@ from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatReques
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
 from app.agents.memory_context import retrieve_memory_context
-from app.agents.retrieval import rank_document_chunks, build_contextual_query
+from app.agents.retrieval import rank_document_chunks, build_contextual_query, expand_parent_context
 from app.agents.embeddings import embed_texts, embeddings_enabled
 from app.agents.document_intelligence import chunk_document_pages, chunk_table_rows, chunk_text_blocks
 from app.agents.data_analysis import build_csv_analysis_context
