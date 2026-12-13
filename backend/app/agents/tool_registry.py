@@ -39,6 +39,21 @@ _TOOL_POLICIES: dict[str, ToolPolicy] = {
         external_side_effect=True,
         verify_result=True,
     ),
+    "browser.navigate": ToolPolicy("browser.navigate", ToolRisk.LOW),
+    "browser.snapshot": ToolPolicy("browser.snapshot", ToolRisk.LOW),
+    "browser.scroll": ToolPolicy("browser.scroll", ToolRisk.LOW),
+    "browser.click": ToolPolicy(
+        "browser.click", ToolRisk.MEDIUM, requires_approval=True, external_side_effect=True
+    ),
+    "browser.fill": ToolPolicy(
+        "browser.fill", ToolRisk.MEDIUM, requires_approval=True, external_side_effect=True
+    ),
+    "browser.select_option": ToolPolicy(
+        "browser.select_option", ToolRisk.MEDIUM, requires_approval=True, external_side_effect=True
+    ),
+    "browser.press": ToolPolicy(
+        "browser.press", ToolRisk.MEDIUM, requires_approval=True, external_side_effect=True
+    ),
 }
 
 
