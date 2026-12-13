@@ -497,6 +497,54 @@ async def list_documents(
     ]
 
 
+@app.get("/documents/search")
+async def search_document_content(
+    q: str = "",
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Search indexed text across the caller's documents and return short excerpts only."""
+    query = q.strip()
+    if not query:
+        return {"query": "", "results": []}
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search query must contain at least 2 characters")
+    safe_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{safe_query}%"
+    bounded_limit = max(1, min(limit, 50))
+    rows = await db.execute(
+        select(DocumentChunk, UserDocument.filename, UserDocument.file_type)
+        .join(UserDocument, DocumentChunk.document_id == UserDocument.id)
+        .where(
+            DocumentChunk.user_id == user.id,
+            UserDocument.user_id == user.id,
+            DocumentChunk.content.ilike(pattern, escape="\\"),
+        )
+        .order_by(UserDocument.created_at.desc(), UserDocument.id.desc(), DocumentChunk.id.asc())
+        .limit(bounded_limit)
+    )
+    results = []
+    for chunk, filename, file_type in rows.all():
+        content = chunk.content or ""
+        match_at = content.lower().find(query.lower())
+        start = max(0, match_at - 90) if match_at >= 0 else 0
+        excerpt = content[start:start + 220]
+        if start:
+            excerpt = "…" + excerpt
+        if start + 220 < len(content):
+            excerpt += "…"
+        results.append({
+            "document_id": chunk.document_id,
+            "filename": filename,
+            "file_type": file_type,
+            "chunk_id": chunk.id,
+            "page_number": chunk.page_number,
+            "snippet": excerpt,
+        })
+    return {"query": query, "results": results}
+
+
 @app.get("/documents/{document_id}")
 async def get_document(
     document_id: int,
@@ -530,6 +578,55 @@ async def get_document(
         "chunk_count": len(chunk_rows),
         "page_numbers": pages,
         "created_at": document.created_at,
+    }
+
+
+@app.get("/documents/{document_id}/chunks")
+async def preview_document_chunks(
+    document_id: int,
+    q: str = "",
+    offset: int = 0,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Preview a bounded page of indexed chunks from one owned document."""
+    document = await db.scalar(
+        select(UserDocument).where(
+            UserDocument.id == document_id,
+            UserDocument.user_id == user.id,
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    statement = select(DocumentChunk).where(
+        DocumentChunk.document_id == document_id,
+        DocumentChunk.user_id == user.id,
+    )
+    query = q.strip()
+    if query:
+        safe_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        statement = statement.where(DocumentChunk.content.ilike(f"%{safe_query}%", escape="\\"))
+    bounded_offset = max(0, offset)
+    bounded_limit = max(1, min(limit, 100))
+    rows = await db.scalars(
+        statement.order_by(DocumentChunk.id.asc()).offset(bounded_offset).limit(bounded_limit)
+    )
+    chunks = list(rows)
+    return {
+        "document_id": document_id,
+        "filename": document.filename,
+        "file_type": document.file_type,
+        "offset": bounded_offset,
+        "limit": bounded_limit,
+        "chunks": [
+            {
+                "id": chunk.id,
+                "page_number": chunk.page_number,
+                "content": (chunk.content or "")[:1200],
+            }
+            for chunk in chunks
+        ],
     }
 
 
