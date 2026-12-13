@@ -386,7 +386,7 @@ export default function Home() {
         {(toolHistory || toolHistoryNotice) && <section className="tool-history" aria-live="polite">
           <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>{toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}</div>
           {toolHistoryNotice ? <p className="tool-history-empty" dir="auto">{toolHistoryNotice}</p> : toolHistory?.tool_executions.length === 0 ? <p className="tool-history-empty">لم يتم تسجيل أي استدعاء أدوات في هذا التشغيل.</p> : <ol className="tool-history-list">{toolHistory?.tool_executions.map(item => <li key={item.id}>
-            <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><badge className="hidden">{item.status}</badge></div>
+            <div className="tool-history-main"><strong>{item.tool}</strong><span>{item.operation}</span><span className="tool-history-status">{item.status}</span></div>
             <div className="tool-history-meta"><span>الحالة: {item.status}</span><span>{item.verified ? "تم التحقق" : "غير متحقق"}</span><span>المحاولات: {item.attempts}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></div>
             {Object.keys(item.details || {}).length > 0 && <div className="tool-history-details">{Object.entries(item.details).map(([key,value]) => <span key={key}>{key}: {String(value ?? "—")}</span>)}</div>}
           </li>)}</ol>}
