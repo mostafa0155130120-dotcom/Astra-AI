@@ -19,6 +19,17 @@ def should_search_web(query: str) -> bool:
     return any(term in text for term in _SEARCH_INTENT_TERMS)
 
 
+def _normalize_result(item: dict) -> dict[str, str] | None:
+    title = str(item.get("title") or "").strip()
+    url = str(item.get("url") or item.get("href") or "").strip()
+    snippet = str(item.get("snippet") or item.get("body") or "").strip()
+    parsed = urlparse(url)
+    if (not title or parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None):
+        return None
+    return {"title": title, "url": url, "snippet": snippet[:1200]}
+
+
 def _search_sync(query: str) -> list[dict[str, str]]:
     results = DDGS(timeout=8).text(query, max_results=MAX_RESULTS, backend="auto")
     normalized = []
@@ -26,10 +37,9 @@ def _search_sync(query: str) -> list[dict[str, str]]:
         title = str(item.get("title") or "").strip()
         url = str(item.get("href") or "").strip()
         snippet = str(item.get("body") or "").strip()
-        parsed = urlparse(url)
-        if not title or parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            continue
-        normalized.append({"title": title, "url": url, "snippet": snippet[:1200]})
+        normalized_item = _normalize_result({"title": title, "url": url, "snippet": snippet})
+        if normalized_item:
+            normalized.append(normalized_item)
         if len(normalized) >= MAX_RESULTS:
             break
     return normalized
@@ -41,9 +51,19 @@ async def search_web(query: str) -> list[dict[str, str]]:
     if not cleaned_query:
         return []
     try:
-        return await asyncio.wait_for(
+        raw_results = await asyncio.wait_for(
             asyncio.to_thread(_search_sync, cleaned_query),
             timeout=SEARCH_TIMEOUT_SECONDS,
         )
+        normalized = []
+        for item in raw_results or []:
+            if not isinstance(item, dict):
+                continue
+            result = _normalize_result(item)
+            if result:
+                normalized.append(result)
+            if len(normalized) >= MAX_RESULTS:
+                break
+        return normalized
     except Exception:
         return []
