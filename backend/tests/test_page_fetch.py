@@ -57,3 +57,63 @@ def test_fetch_webpage_returns_safe_error_on_failure(monkeypatch):
     monkeypatch.setattr(page_fetch, "_extract_page", fail)
     result = asyncio.run(page_fetch.fetch_webpage("https://example.com"))
     assert result == {"error": "The webpage could not be safely fetched or was not readable."}
+
+
+class _FakeResponse:
+    def __init__(self, status=200, content_type="text/plain", payload=b"hello"):
+        self.status = status
+        self._content_type = content_type
+        self._payload = payload
+        self.headers = type("Headers", (), {"get_content_charset": lambda self: "utf-8"})()
+
+    def getheader(self, name):
+        return self._content_type if name.lower() == "content-type" else None
+
+    def read(self, size):
+        return self._payload[:size]
+
+
+class _FakeConnection:
+    def __init__(self, response):
+        self.response = response
+        self.closed = False
+
+    def request(self, *args, **kwargs):
+        return None
+
+    def getresponse(self):
+        return self.response
+
+    def close(self):
+        self.closed = True
+
+
+def test_extract_page_refuses_redirects(monkeypatch):
+    connection = _FakeConnection(_FakeResponse(status=302))
+    monkeypatch.setattr(page_fetch, "_parse_and_pin", lambda url: ("https", "example.com", 443, "93.184.216.34", "/"))
+    monkeypatch.setattr(page_fetch, "_PinnedHTTPSConnection", lambda *args: connection)
+    with pytest.raises(ValueError, match="redirects"):
+        page_fetch._extract_page("https://example.com")
+    assert connection.closed
+
+
+def test_extract_page_rejects_oversized_response(monkeypatch):
+    payload = b"x" * (page_fetch.MAX_RESPONSE_BYTES + 1)
+    connection = _FakeConnection(_FakeResponse(payload=payload))
+    monkeypatch.setattr(page_fetch, "_parse_and_pin", lambda url: ("https", "example.com", 443, "93.184.216.34", "/"))
+    monkeypatch.setattr(page_fetch, "_PinnedHTTPSConnection", lambda *args: connection)
+    with pytest.raises(ValueError, match="larger than the allowed"):
+        page_fetch._extract_page("https://example.com")
+    assert connection.closed
+
+
+def test_extract_page_reads_plain_text(monkeypatch):
+    connection = _FakeConnection(_FakeResponse(payload=b"Page content"))
+    monkeypatch.setattr(page_fetch, "_parse_and_pin", lambda url: ("https", "example.com", 443, "93.184.216.34", "/"))
+    monkeypatch.setattr(page_fetch, "_PinnedHTTPSConnection", lambda *args: connection)
+    assert page_fetch._extract_page("https://example.com") == {
+        "url": "https://example.com",
+        "title": "example.com",
+        "text": "Page content",
+    }
+    assert connection.closed
