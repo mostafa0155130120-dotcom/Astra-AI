@@ -6,6 +6,7 @@ type UserDocument = { id: number; filename: string; file_type: string; chunk_cou
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
+type GmailApproval = { approval_id: number; status: "pending"; to: string[]; subject: string; body: string };
 const agents = [
   { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
   { id: "research", label: "⌕ Research", description: "Research and answers" },
@@ -54,6 +55,7 @@ export default function Home() {
   const [gmailBody,setGmailBody] = useState("");
   const [gmailBusy,setGmailBusy] = useState(false);
   const [gmailNotice,setGmailNotice] = useState("");
+  const [gmailApproval,setGmailApproval] = useState<GmailApproval | null>(null);
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
@@ -127,19 +129,48 @@ export default function Home() {
   async function sendGmail(e: FormEvent) {
     e.preventDefault();
     if (!token || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()) return;
-    if (!window.confirm("Send this email now from " + (gmailStatus.email || "your connected Gmail account") + " to " + gmailTo + "?")) return;
-    setGmailBusy(true); setGmailNotice("");
+    setGmailBusy(true); setGmailNotice(""); setGmailApproval(null);
     try {
-      const res = await fetch("/api/integrations/gmail/send", {
+      const res = await fetch("/api/integrations/gmail/approvals", {
         method:"POST",
         headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
         body:JSON.stringify({to:gmailTo.split(",").map(value=>value.trim()).filter(Boolean),subject:gmailSubject,body:gmailBody})
       });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Email could not be sent");
-      setGmailNotice("Email sent successfully.");
-      setGmailTo(""); setGmailSubject(""); setGmailBody("");
-    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Email could not be sent"); }
+      const data = await readApiResponse<GmailApproval & {detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not prepare email approval");
+      setGmailApproval(data);
+      setGmailNotice("Draft prepared. Review the exact recipients, subject, and message below before approving.");
+    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not prepare email approval"); }
+    finally { setGmailBusy(false); }
+  }
+
+  async function approveGmail() {
+    if (!token || !gmailApproval) return;
+    setGmailBusy(true); setGmailNotice("");
+    try {
+      const res = await fetch("/api/integrations/gmail/approvals/" + gmailApproval.approval_id + "/approve", {
+        method:"POST", headers:{Authorization:"Bearer "+token}
+      });
+      const data = await readApiResponse<{status:string;detail?:string;message_id?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Gmail could not confirm delivery");
+      setGmailNotice("Email sent and confirmed by Gmail. Message ID: " + (data.message_id || "confirmed"));
+      setGmailApproval(null); setGmailTo(""); setGmailSubject(""); setGmailBody("");
+    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Email delivery could not be confirmed"); }
+    finally { setGmailBusy(false); }
+  }
+
+  async function rejectGmail() {
+    if (!token || !gmailApproval) return;
+    setGmailBusy(true); setGmailNotice("");
+    try {
+      const res = await fetch("/api/integrations/gmail/approvals/" + gmailApproval.approval_id + "/reject", {
+        method:"POST", headers:{Authorization:"Bearer "+token}
+      });
+      const data = await readApiResponse<{status:string;detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Could not reject this email");
+      setGmailApproval(null);
+      setGmailNotice("Email rejected. Nothing was sent.");
+    } catch (err) { setGmailNotice(err instanceof Error ? err.message : "Could not reject this email"); }
     finally { setGmailBusy(false); }
   }
 
@@ -272,8 +303,20 @@ export default function Home() {
             <input value={gmailTo} onChange={e=>setGmailTo(e.target.value)} placeholder="Recipient email(s), comma-separated" aria-label="Email recipients" type="text" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
             <input value={gmailSubject} onChange={e=>setGmailSubject(e.target.value)} placeholder="Subject" aria-label="Email subject" required style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
             <textarea value={gmailBody} onChange={e=>setGmailBody(e.target.value)} placeholder="Email body" aria-label="Email body" required rows={4} style={{padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",resize:"vertical"}} />
-            <button type="submit" disabled={gmailBusy || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()} style={{justifySelf:"start",padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Sending...":"Review & Send Email"}</button>
+            <button type="submit" disabled={gmailBusy || !gmailTo.trim() || !gmailSubject.trim() || !gmailBody.trim()} style={{justifySelf:"start",padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Please wait...":"Prepare email for approval"}</button>
           </form>}
+          {gmailApproval && <div style={{display:"grid",gap:8,marginTop:12,padding:12,borderRadius:10,border:"1px solid #8175e8",background:"rgba(129,117,232,.08)"}}>
+            <strong>Review before sending</strong>
+            <div style={{fontSize:12,color:"#c9c5df"}}>From: {gmailStatus.email || "Connected Gmail"} · Approval expires in 30 minutes</div>
+            <div style={{fontSize:13,overflowWrap:"anywhere"}}><strong>To:</strong> {gmailApproval.to.join(", ")}</div>
+            <div style={{fontSize:13,overflowWrap:"anywhere"}}><strong>Subject:</strong> {gmailApproval.subject}</div>
+            <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit",fontSize:13,padding:10,borderRadius:8,background:"#171625",margin:0}}>{gmailApproval.body}</pre>
+            <div style={{fontSize:12,color:"#f0d99a"}}>Astra will send only this exact message after you approve. No approval means no email is sent.</div>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <button type="button" onClick={approveGmail} disabled={gmailBusy} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{gmailBusy?"Sending...":"Approve & Send"}</button>
+              <button type="button" onClick={rejectGmail} disabled={gmailBusy} style={{padding:"9px 14px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Reject</button>
+            </div>
+          </div>}
           {gmailNotice && <p role="status" style={{fontSize:12,color:"#c8c1ef",marginBottom:0}}>{gmailNotice}</p>}
         </section>
         <section className="documents-panel">
