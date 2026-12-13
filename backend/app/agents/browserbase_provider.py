@@ -181,6 +181,18 @@ class BrowserbaseProvider:
             if not contexts:
                 raise BrowserProviderError("The remote browser did not provide a browser context.")
             context = contexts[0]
+
+            async def enforce_request_allowlist(route):
+                try:
+                    validate_target_url(route.request.url, normalized_domains)
+                except (BrowserPolicyError, ValueError):
+                    await route.abort()
+                    return
+                await route.continue_()
+
+            # Apply the exact-host HTTPS policy to subresources as well as
+            # top-level navigations. Unlisted CDNs must be added explicitly.
+            await context.route("**/*", enforce_request_allowlist)
             pages = context.pages
             page = pages[0] if pages else await context.new_page()
 
