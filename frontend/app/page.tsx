@@ -95,11 +95,12 @@ export default function Home() {
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, tasksRes, memoriesRes, gmailRes] = await Promise.all([
+    const [docsRes, tasksRes, memoriesRes, gmailRes, browserRes] = await Promise.all([
       fetch("/api/documents", { headers }),
       fetch("/api/tasks", { headers }),
       fetch("/api/memories", { headers }),
       fetch("/api/integrations/gmail/status", { headers }),
+      fetch("/api/browser/sessions", { headers }),
     ]);
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
