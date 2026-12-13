@@ -39,10 +39,12 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
     async def fake_generate_text(prompt):
         if "You are Astra AI's research specialist" in prompt:
             calls.append(("research", prompt))
+            assert "Astra AI backend uses FastAPI" in prompt
             return "Finding: use explicit bounded handoffs. [S1] https://research.example/article"
         if "You are Astra AI's task specialist" in prompt:
             calls.append(("task", prompt))
             assert "Finding: use explicit bounded handoffs." in prompt
+            assert "Astra AI backend uses FastAPI" in prompt
             assert "[S1]" in prompt
             return "1. Define agent responsibilities. 2. Add integration tests."
         if "You are Astra's collaboration coordinator" in prompt:
@@ -58,7 +60,10 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
 
     result = await graph.ainvoke({
         "user_id": "7",
-        "message": "Research the latest AI agent trends and create an action plan",
+        "message": (
+            "Research the latest AI agent trends and create an action plan"
+            "\\n\\nRelevant long-term memory context: Astra AI backend uses FastAPI."
+        ),
         "selected_agent": "coordinator",
     })
 
