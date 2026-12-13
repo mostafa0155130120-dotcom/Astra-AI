@@ -228,6 +228,9 @@ export default function Home() {
       const data = await readApiResponse<BrowserSession & { detail?: string; message?: string }>(res);
       if (!res.ok) throw new Error(data.detail || "Could not save browser settings");
       setBrowserDomains("");
+      setBrowserSelectedSessionId(data.session_id);
+      setBrowserApprovals({});
+      setBrowserRunResult(null);
       setBrowserNotice(data.message || "Browser settings saved.");
       const list = await fetch("/api/browser/sessions", { headers: { Authorization: "Bearer " + token } });
       if (list.ok) setBrowserSessions(await readApiResponse<BrowserSession[]>(list));
@@ -355,7 +358,8 @@ export default function Home() {
       setBrowserNotice(data.status==="completed" ? "The cloud browser run completed. Check each receipt and snapshot below." : "The cloud browser run returned without a completed status.");
       setBrowserApprovals({});
     } catch (err) {
-      setBrowserNotice(err instanceof Error ? err.message : "Cloud browser run failed");
+      setBrowserApprovals({});
+      setBrowserNotice((err instanceof Error ? err.message : "Cloud browser run failed") + " Prepare fresh approvals before retrying.");
     } finally { setBrowserBusy(false); }
   }
 
