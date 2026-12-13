@@ -1,8 +1,8 @@
-"""Ephemeral Browserbase execution for stateless API deployments.
+"""Browserbase execution and explicit Context lifecycle primitives.
 
-Each call creates one isolated remote browser session, executes a bounded action
-sequence, and releases the session. No browser state or recording is persisted
-between runs. This is deliberately suitable for Vercel-style request lifecycles.
+Runs remain ephemeral by default. Context support is opt-in and deliberately
+separate from user-facing persistence until ownership, encryption, and locking
+are implemented by the authenticated API layer.
 """
 from __future__ import annotations
 
@@ -143,15 +143,69 @@ class BrowserbaseProvider:
         self._http_client_factory = http_client_factory
         self._playwright_factory = playwright_factory
 
-    async def _create_remote_session(self, allowed_domains: set[str]) -> dict[str, Any]:
+    async def create_context(self, name: str) -> str:
+        """Create an isolated Browserbase Context; callers must encrypt and owner-scope its ID."""
+        safe_name = " ".join(str(name or "").split())[:120]
+        if not safe_name:
+            raise ValueError("A non-empty Browserbase Context name is required.")
+        async with self._http_client_factory(timeout=20.0) as client:
+            response = await client.post(
+                f"{self._api_url}/contexts",
+                headers={
+                    "X-BB-API-Key": self._api_key,
+                    "Content-Type": "application/json",
+                },
+                json={"name": safe_name},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        context_id = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(context_id, str) or not context_id or len(context_id) > 200:
+            raise BrowserProviderError("Browserbase returned an invalid Context response.")
+        return context_id
+
+    async def delete_context(self, context_id: str) -> None:
+        """Delete a remote Context after the caller verifies ownership."""
+        if not isinstance(context_id, str) or not context_id or len(context_id) > 200:
+            raise ValueError("A valid Browserbase Context ID is required.")
+        if any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for char in context_id):
+            raise ValueError("Invalid Browserbase Context ID.")
+        async with self._http_client_factory(timeout=20.0) as client:
+            response = await client.delete(
+                f"{self._api_url}/contexts/{context_id}",
+                headers={"X-BB-API-Key": self._api_key},
+            )
+            if response.status_code not in (200, 202, 204, 404):
+                response.raise_for_status()
+
+    async def _create_remote_session(
+        self,
+        allowed_domains: set[str],
+        *,
+        context_id: str | None = None,
+        persist_context: bool = False,
+    ) -> dict[str, Any]:
+        if persist_context and not context_id:
+            raise ValueError("Context persistence requires a Context ID.")
+        browser_settings = {
+            "allowedDomains": sorted(allowed_domains),
+            "recordSession": False,
+            "logSession": False,
+        }
+        if context_id:
+            if len(context_id) > 200 or any(
+                char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+                for char in context_id
+            ):
+                raise ValueError("Invalid Browserbase Context ID.")
+            browser_settings["context"] = {
+                "id": context_id,
+                "persist": bool(persist_context),
+            }
         payload = {
             "projectId": self._project_id,
             "timeout": MAX_SESSION_SECONDS,
-            "browserSettings": {
-                "allowedDomains": sorted(allowed_domains),
-                "recordSession": False,
-                "logSession": False,
-            },
+            "browserSettings": browser_settings,
         }
         async with self._http_client_factory(timeout=20.0) as client:
             response = await client.post(
@@ -192,6 +246,8 @@ class BrowserbaseProvider:
         *,
         approved_action_indexes: set[int] | frozenset[int] = frozenset(),
         cookie_policy: str = "reject_optional",
+        context_id: str | None = None,
+        persist_context: bool = False,
     ) -> BrowserbaseRunReceipt:
         """Execute a single bounded run; each mutating action needs its own approval.
 
@@ -223,7 +279,11 @@ class BrowserbaseProvider:
             )
         BrowserRunBudget().validate_count(len(validated_actions))
 
-        remote_session = await self._create_remote_session(set(normalized_domains))
+        remote_session = await self._create_remote_session(
+            set(normalized_domains),
+            context_id=context_id,
+            persist_context=persist_context,
+        )
         session_id = str(remote_session["id"])
         receipts: list[BrowserbaseActionReceipt] = []
         browser = None
