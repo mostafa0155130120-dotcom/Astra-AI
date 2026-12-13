@@ -478,12 +478,13 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
                 chunks.append((page_no, piece))
     if not chunks:
         raise HTTPException(status_code=400, detail="No readable text found. Scanned PDFs need OCR before upload.")
-    vectors = await embed_texts([content for _, content in chunks], task_type="RETRIEVAL_DOCUMENT")
+    # Keep request latency bounded for large uploads; the authenticated backfill endpoint handles the remainder.
+    vectors = await embed_texts([content for _, content in chunks[:256]], task_type="RETRIEVAL_DOCUMENT")
     doc = UserDocument(user_id=user.id, filename=filename, file_type=suffix[1:], chunk_count=len(chunks))
     db.add(doc)
     await db.flush()
     for index, (page_no, content) in enumerate(chunks):
-        vector = vectors[index] if vectors else None
+        vector = vectors[index] if vectors and index < len(vectors) else None
         db.add(DocumentChunk(
             document_id=doc.id,
             user_id=user.id,
@@ -498,7 +499,8 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
         "filename": filename,
         "file_type": doc.file_type,
         "chunk_count": len(chunks),
-        "embedding_status": "indexed" if vectors else "pending_lexical_fallback",
+        "embedding_status": "indexed" if vectors and len(vectors) == len(chunks) else ("partial" if vectors else "pending_lexical_fallback"),
+        "embedded_chunk_count": len(vectors or []),
         "message": "Document indexed successfully",
     }
 
