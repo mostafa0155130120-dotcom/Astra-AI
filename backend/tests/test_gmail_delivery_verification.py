@@ -62,6 +62,15 @@ async def test_gmail_unverifiable_provider_result_is_not_reported_as_sent(
     assert approval.action == "gmail.send.outcome_unknown"
     assert approval.approved is True
     assert calls == 1
+    trace = approval.payload["execution_trace"]
+    assert len(trace) == 1
+    assert trace[0]["tool"] == "gmail.send"
+    assert trace[0]["risk"] == "high"
+    assert trace[0]["external_side_effect"] is True
+    assert trace[0]["status"] == "outcome_unknown"
+    assert trace[0]["verification"] == "unconfirmed"
+    assert trace[0]["automatic_retry"] is False
+    assert trace[0]["completed_at"]
 
     with pytest.raises(HTTPException) as replay_error:
         await main_module.approve_gmail_send(41, db, SimpleNamespace(id=8))
@@ -108,3 +117,9 @@ async def test_gmail_verified_provider_result_records_message_id(monkeypatch):
     }
     assert approval.action == "gmail.send.sent"
     assert approval.payload["delivery"]["message_id"] == "provider-message-42"
+    trace = approval.payload["execution_trace"]
+    assert len(trace) == 1
+    assert trace[0]["status"] == "completed"
+    assert trace[0]["verification"] == "verified"
+    assert trace[0]["message_id"] == "provider-message-42"
+    assert trace[0]["automatic_retry"] is False
