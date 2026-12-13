@@ -24,7 +24,7 @@ The central tool registry independently marks read-only navigation/inspection as
 
 The mock is not wired into chat or exposed through an API endpoint. It is a test seam for validating session and approval behavior before choosing a real remote provider.\n\n`browser_approval.py` adds a short-lived, single-use grant primitive. Each grant is HMAC-bound to the exact action payload, user, and session; replay, cross-user/session use, changed actions, and expired grants are rejected. The current store is in-memory for tests only. Production must persist grants and consume them atomically in the database before provider dispatch.
 
-## Required production provider architecture
+## Persisted session registry API\n\nThe authenticated API now supports creating, listing, and closing owner-scoped browser session records. The hostname allowlist is normalized and stored with the authenticated user; listing and closing always filter by both session ID and user ID. These records intentionally return `can_execute: false` and `status: provider_not_configured`: they are durable configuration/session intents, not live browser sessions. No browser process is started and no external site is contacted.\n\n## Required production provider architecture
 
 The provider must run outside the FastAPI process in an isolated remote browser service. Each Astra user gets a separate browser context/session. The service must enforce network egress restrictions and the same domain allowlist at the network boundary; application-level URL validation alone is not sufficient to prevent DNS rebinding or redirects to private networks.
 
@@ -40,7 +40,7 @@ The provider adapter must expose structured operations only. It must not expose 
 
 ## Not implemented yet
 
-- No live browser provider, persistent browser session, frontend approval UI, or interactive endpoint is enabled.
+- No live browser provider, persistent remote browser session, frontend approval UI, or interactive action endpoint is enabled. The current session endpoints persist only owner-scoped configuration records.
 - No browser cookies or authenticated state are imported from the user's local Chrome profile.
 - No changes are made to Production. Next: add authenticated, persisted session and approval APIs with a mock provider, then compare remote provider options and network egress controls before enabling real automation.
 
