@@ -234,7 +234,15 @@ class BrowserbaseProvider:
                     origin = f"{parsed.scheme}://{parsed.netloc}" if parsed else None
                     title = (await page.title())[:300] if current_url else None
                     if action.kind is BrowserActionKind.NAVIGATE:
-                        verified = bool(origin and validate_target_url(current_url, normalized_domains))
+                        expected_host = (urlsplit(action.url).hostname or "").lower()
+                        actual_host = (urlsplit(current_url).hostname or "").lower()
+                        verified = bool(
+                            origin
+                            and expected_host == actual_host
+                            and validate_target_url(current_url, normalized_domains)
+                        )
+                        if not verified:
+                            raise BrowserProviderError("Navigation did not reach the approved target host.")
                     if action.kind in {BrowserActionKind.CLICK, BrowserActionKind.PRESS}:
                         note = "Action dispatched; its business-level outcome is not yet independently verified."
                     receipts.append(
