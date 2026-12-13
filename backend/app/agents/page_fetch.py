@@ -141,11 +141,12 @@ def _extract_page(url: str) -> dict[str, str]:
     connection_type = _PinnedHTTPSConnection if scheme == "https" else _PinnedHTTPConnection
     connection = connection_type(host, port, pinned_ip, CONNECT_TIMEOUT_SECONDS)
     try:
+        host_header = f"[{host}]" if ":" in host else host
         connection.request(
             "GET",
             target,
             headers={
-                "Host": host if port == _ALLOWED_SCHEMES[scheme] else f"{host}:{port}",
+                "Host": host_header if port == _ALLOWED_SCHEMES[scheme] else f"{host_header}:{port}",
                 "User-Agent": "AstraAI-Reader/1.0",
                 "Accept": "text/html,application/xhtml+xml,text/plain",
                 "Accept-Encoding": "identity",
