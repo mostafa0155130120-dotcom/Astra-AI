@@ -8,7 +8,7 @@ type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
 type ToolExecutionHistory = { run_id: number; status: string; tool_executions: ToolExecution[] };
-type RAGDocumentUse = { document_id: number | null; filename: string; file_type: string; chunks_used: number; page_numbers: number[]; created_at: string };
+type RAGDocumentSource = { document_id: number | null; filename: string; file_type: string; chunk_count: number; page_numbers: number[]; created_at: string };
 type RunDocumentSource = { document_id: number | null; filename: string; file_type: string; page_numbers: number[]; chunks_used: number; created_at: string };
 type RunDocumentSources = { run_id: number; documents: RunDocumentSource[] };
 type ConversationRun = { run_id: number; agent: string; status: string; created_at: string };
@@ -50,7 +50,7 @@ export default function Home() {
   const [conversationId,setConversationId] = useState<number|undefined>();
   const [toolHistory,setToolHistory] = useState<ToolExecutionHistory | null>(null);
   const [toolHistoryNotice,setToolHistoryNotice] = useState("");
-  const [ragDocumentUses,setRagDocumentUses] = useState<RAGDocumentUse[]>([]);
+  const [ragDocumentUses,setRagDocumentUses] = useState<RAGDocumentSource[]>([]);
   const [ragDocumentNotice,setRagDocumentNotice] = useState("");
   const [runDocumentSources,setRunDocumentSources] = useState<RunDocumentSource[]>([]);
   const [conversationRuns,setConversationRuns] = useState<ConversationRun[]>([]);
@@ -337,12 +337,12 @@ export default function Home() {
       setToolHistoryNotice("تعذر تحميل سجل تنفيذ الأدوات لهذه المحادثة.");
     }
     try {
-      const documentsRes = await fetch("/api/agent-runs/" + runId + "/documents", {
+      const documentsRes = await fetch("/api/agent-runs/" + runId + "/document-sources", {
         headers: { Authorization: "Bearer " + accessToken },
       });
       if (!documentsRes.ok) throw new Error("Could not load RAG document history");
-      const documentsData = await readApiResponse<{ documents: RAGDocumentUse[] }>(documentsRes);
-      setRagDocumentUses(documentsData.documents || []);
+      const documentsData = await readApiResponse<{ document_sources: RAGDocumentSource[] }>(documentsRes);
+      setRagDocumentUses(documentsData.document_sources || []);
       setRagDocumentNotice("");
     } catch {
       setRagDocumentUses([]);
@@ -664,7 +664,7 @@ export default function Home() {
         {(ragDocumentUses.length > 0 || ragDocumentNotice) && <section className="tool-history" aria-live="polite">
           <div className="tool-history-heading"><strong>المستندات المستخدمة في RAG</strong><span>{ragDocumentUses.length} مستند</span></div>
           {ragDocumentNotice ? <p className="tool-history-empty" dir="auto">{ragDocumentNotice}</p> : <ol className="tool-history-list">{ragDocumentUses.map((doc,index) => <li key={doc.document_id ?? doc.filename + index}>
-            <div className="tool-history-main"><strong>{doc.filename}</strong><span>{doc.file_type.toUpperCase()}</span><span className="tool-history-status">{doc.chunks_used} مقطع</span></div>
+            <div className="tool-history-main"><strong>{doc.filename}</strong><span>{doc.file_type.toUpperCase()}</span><span className="tool-history-status">{doc.chunk_count} مقطع</span></div>
             <div className="tool-history-meta"><span>الصفحات: {doc.page_numbers.length ? doc.page_numbers.join(", ") : "غير محددة"}</span><time dateTime={doc.created_at}>{new Date(doc.created_at).toLocaleString()}</time></div>
           </li>)}</ol>}
         </section>}
