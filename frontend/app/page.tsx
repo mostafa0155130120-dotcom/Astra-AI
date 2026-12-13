@@ -3,6 +3,9 @@ import { FormEvent, useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
+type DocumentSearchResult = { document_id: number; filename: string; file_type: string; chunk_id: number; page_number: number | null; snippet: string };
+type DocumentChunkPreview = { id: number; page_number: number | null; content: string };
+type DocumentPreview = { document_id: number; filename: string; file_type: string; offset: number; limit: number; chunks: DocumentChunkPreview[] };
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
 type GmailStatus = { connected: boolean; email: string | null };
@@ -63,6 +66,11 @@ export default function Home() {
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
+  const [documentSearch,setDocumentSearch] = useState("");
+  const [documentSearchBusy,setDocumentSearchBusy] = useState(false);
+  const [documentSearchResults,setDocumentSearchResults] = useState<DocumentSearchResult[]>([]);
+  const [documentPreview,setDocumentPreview] = useState<DocumentPreview | null>(null);
+  const [documentPreviewBusy,setDocumentPreviewBusy] = useState(false);
   const [tasks,setTasks] = useState<TaskItem[]>([]);
   const [taskDraft,setTaskDraft] = useState("");
   const [memories,setMemories] = useState<MemoryItem[]>([]);
@@ -267,6 +275,61 @@ export default function Home() {
       setDocumentNotice("تم حذف المستند وفهرسته من مساحة العمل. سجل المصادر السابق محفوظ.");
     } catch (err) {
       setDocumentNotice(err instanceof Error ? err.message : "تعذر حذف المستند.");
+    }
+  }
+
+  async function searchDocuments(e: FormEvent) {
+    e.preventDefault();
+    const query = documentSearch.trim();
+    if (!token) return;
+    if (!query) { setDocumentSearchResults([]); return; }
+    if (query.length < 2) { setDocumentNotice("اكتب حرفين على الأقل للبحث داخل محتوى المستندات."); return; }
+    setDocumentSearchBusy(true);
+    setDocumentNotice("");
+    try {
+      const res = await fetch("/api/documents/search?q=" + encodeURIComponent(query) + "&limit=50", { headers: { Authorization: "Bearer " + token } });
+      const data = await readApiResponse<{ results: DocumentSearchResult[] }>(res);
+      if (!res.ok) throw new Error(data.detail || "تعذر البحث داخل المستندات.");
+      setDocumentSearchResults(data.results || []);
+      setDocumentPreview(null);
+      if (!data.results?.length) setDocumentNotice("لم يتم العثور على نتائج داخل المستندات.");
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر البحث داخل المستندات.");
+    } finally { setDocumentSearchBusy(false); }
+  }
+
+  async function previewDocument(id: number, query = "") {
+    if (!token) return;
+    setDocumentPreviewBusy(true);
+    setDocumentNotice("");
+    try {
+      const params = new URLSearchParams({ limit: "50" });
+      if (query.trim()) params.set("q", query.trim());
+      const res = await fetch("/api/documents/" + id + "/chunks?" + params.toString(), { headers: { Authorization: "Bearer " + token } });
+      const data = await readApiResponse<DocumentPreview>(res);
+      if (!res.ok) throw new Error(data.detail || "تعذر فتح معاينة المستند.");
+      setDocumentPreview(data);
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر فتح معاينة المستند.");
+    } finally { setDocumentPreviewBusy(false); }
+  }
+
+  async function renameDocument(id: number) {
+    const document = documents.find(item => item.id === id);
+    if (!document || !token) return;
+    const proposed = window.prompt("New filename (keep the ." + document.file_type + " extension):", document.filename);
+    if (proposed === null) return;
+    const filename = proposed.trim();
+    if (!filename || filename.length > 255) { setDocumentNotice("اسم الملف مطلوب وبحد أقصى 255 حرفًا."); return; }
+    try {
+      const res = await fetch("/api/documents/" + id + "?filename=" + encodeURIComponent(filename), { method: "PATCH", headers: { Authorization: "Bearer " + token } });
+      const data = await readApiResponse<{ id: number; filename: string }>(res);
+      if (!res.ok) throw new Error(data.detail || "تعذر إعادة تسمية الملف.");
+      setDocuments(items => items.map(item => item.id === id ? { ...item, filename: data.filename } : item));
+      setDocumentPreview(current => current?.document_id === id ? { ...current, filename: data.filename } : current);
+      setDocumentNotice("تم تحديث اسم المستند.");
+    } catch (err) {
+      setDocumentNotice(err instanceof Error ? err.message : "تعذر إعادة تسمية الملف.");
     }
   }
 
@@ -614,9 +677,36 @@ export default function Home() {
             <input type="file" accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={uploadDocument} disabled={uploading} />
           </label>
           <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
+          <form onSubmit={searchDocuments} style={{display:"flex",gap:7,marginTop:10}}>
+            <input value={documentSearch} onChange={e=>setDocumentSearch(e.target.value)} placeholder="Search inside your documents..." aria-label="Search document content" style={{minWidth:0,flex:1,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
+            <button type="submit" disabled={documentSearchBusy || documentSearch.trim().length<2} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{documentSearchBusy ? "Searching..." : "Search"}</button>
+          </form>
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
-          {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}><span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small><button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
-          <p className="document-hint">Files are private to this guest session. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
+          {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}>
+            <span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small>
+            <button type="button" onClick={()=>previewDocument(doc.id)} aria-label={"Preview "+doc.filename}>View</button>
+            <button type="button" onClick={()=>renameDocument(doc.id)} aria-label={"Rename "+doc.filename}>Rename</button>
+            <button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button>
+          </li>)}</ul>}
+          {documentSearchResults.length>0 && <div className="document-search-results" aria-live="polite">
+            <strong>Search results ({documentSearchResults.length})</strong>
+            {documentSearchResults.map(result=><article key={result.chunk_id} style={{padding:"9px 0",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong>{result.filename}</strong><button type="button" onClick={()=>previewDocument(result.document_id,documentSearch)} style={{border:0,borderRadius:6,padding:"5px 8px",background:"#29263d",color:"white"}}>Open</button></div>
+              <small>{result.file_type.toUpperCase()}{result.page_number ? " · Page "+result.page_number : ""}</small>
+              <p dir="auto" style={{fontSize:13,lineHeight:1.5,margin:"5px 0"}}>{result.snippet}</p>
+            </article>)}
+          </div>}
+          {documentPreview && <div className="document-preview" aria-live="polite" style={{marginTop:12,padding:12,borderRadius:10,border:"1px solid rgba(129,117,232,.35)",background:"rgba(129,117,232,.06)"}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong>{documentPreview.filename}</strong><button type="button" onClick={()=>setDocumentPreview(null)}>Close</button></div>
+            <small>{documentPreview.chunks.length} indexed sections shown · Preview only</small>
+            {documentPreview.chunks.map(chunk=><article key={chunk.id} style={{padding:"10px 0",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
+              <small>Chunk {chunk.id}{chunk.page_number ? " · Page "+chunk.page_number : ""}</small>
+              <p dir="auto" style={{fontSize:13,lineHeight:1.6,whiteSpace:"pre-wrap",margin:"5px 0"}}>{chunk.content}</p>
+            </article>)}
+          </div>}
+          {documentPreviewBusy && <p className="document-notice">Loading document preview...</p>}
+          <p className="document-hint">Files are private to your account. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
+        </section>
         </section>
         <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12,padding:"12px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
           <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
