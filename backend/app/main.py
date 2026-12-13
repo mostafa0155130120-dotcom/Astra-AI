@@ -914,7 +914,8 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         }
         if item["retrieval_details"]:
             source["retrieval_details"] = item["retrieval_details"]
-        source["context_chunk_count"] = len(item["context_chunk_ids"])
+        if item["context_chunk_ids"]:
+            source["context_chunk_count"] = len(item["context_chunk_ids"])
         sources.append(source)
     return "\n\n".join(excerpts), sources
 
