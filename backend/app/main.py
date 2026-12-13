@@ -16,6 +16,7 @@ from app.agents.tools import execute_native_agent, should_persist_task_plan, fil
 from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import rank_document_chunks, build_contextual_query
 from app.agents.embeddings import embed_texts, embeddings_enabled
+from app.agents.document_intelligence import chunk_document_pages, chunk_table_rows, chunk_text_blocks
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired
@@ -70,6 +71,8 @@ def _ensure_agent_run_conversation_column(sync_connection):
             sync_connection.execute(text("ALTER TABLE document_chunks ADD COLUMN embedding JSON"))
         if "embedding_model" not in chunk_columns:
             sync_connection.execute(text("ALTER TABLE document_chunks ADD COLUMN embedding_model VARCHAR(100)"))
+        if "structure" not in chunk_columns:
+            sync_connection.execute(text("ALTER TABLE document_chunks ADD COLUMN structure JSON NOT NULL DEFAULT '{}'"))
 
     source_inspector = inspect(sync_connection)
     if source_inspector.has_table("agent_run_document_sources"):
@@ -426,23 +429,36 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
     raw = await file.read(10 * 1024 * 1024 + 1)
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
-    pages = []
+    chunks = []
     try:
         if suffix == ".pdf":
             reader = PdfReader(BytesIO(raw))
             if reader.is_encrypted:
                 raise HTTPException(status_code=400, detail="Password-protected PDFs are not supported")
             pages = [(i + 1, page.extract_text() or "") for i, page in enumerate(reader.pages)]
+            chunks = chunk_document_pages(pages)
         elif suffix == ".docx":
             docx_file = DocxDocument(BytesIO(raw))
-            text_content = "\n".join(p.text for p in docx_file.paragraphs if p.text.strip())
-            pages = [(None, text_content)]
+            blocks = []
+            for paragraph in docx_file.paragraphs:
+                if not paragraph.text.strip():
+                    continue
+                style_name = getattr(getattr(paragraph, "style", None), "name", "") or ""
+                blocks.append({
+                    "page_number": None,
+                    "kind": "heading" if style_name.lower().startswith("heading") or style_name.lower() == "title" else "paragraph",
+                    "text": paragraph.text,
+                })
+            chunks = chunk_text_blocks(blocks)
+            for index, table in enumerate(docx_file.tables, start=1):
+                rows = [[cell.text.strip() for cell in row.cells] for row in table.rows]
+                chunks.extend(chunk_table_rows(rows, f"Table {index}"))
         elif suffix == ".csv":
             csv_text = raw.decode("utf-8-sig")
             rows = list(csv.reader(StringIO(csv_text)))
             if not rows:
                 raise HTTPException(status_code=400, detail="The CSV file is empty.")
-            pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
+            chunks = chunk_table_rows(rows, Path(filename).stem or "CSV table")
         elif suffix == ".xlsx":
             workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
             try:
@@ -451,45 +467,33 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
                         [("" if value is None else str(value)) for value in row]
                         for row in worksheet.iter_rows(values_only=True)
                     ]
-                    if any(any(str(value).strip() for value in row) for row in rows):
-                        tagged_rows = [["__ASTRA_WORKSHEET__", worksheet.title], *rows]
-                        pages.append((None, "\n".join(
-                            json.dumps(row, ensure_ascii=False) for row in tagged_rows
-                        )))
+                    chunks.extend(chunk_table_rows(rows, worksheet.title))
             finally:
                 workbook.close()
-            if not pages:
+            if not chunks:
                 raise HTTPException(status_code=400, detail="The XLSX workbook is empty.")
         else:
-            pages = [(None, raw.decode("utf-8-sig"))]
+            text_content = raw.decode("utf-8-sig")
+            chunks = chunk_document_pages([(None, text_content)])
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(status_code=400, detail="Could not read this file. Check that it is a valid, text-based document.")
-    chunks = []
-    for page_no, page_text in pages:
-        if suffix in {".csv", ".xlsx"}:
-            chunks.extend((page_no, row) for row in page_text.splitlines() if row.strip())
-            continue
-        cleaned = " ".join(page_text.split())
-        for start in range(0, len(cleaned), 900):
-            piece = cleaned[start:start + 1100]
-            if len(piece.strip()) >= 20:
-                chunks.append((page_no, piece))
     if not chunks:
         raise HTTPException(status_code=400, detail="No readable text found. Scanned PDFs need OCR before upload.")
     # Keep request latency bounded for large uploads; the authenticated backfill endpoint handles the remainder.
-    vectors = await embed_texts([content for _, content in chunks[:256]], task_type="RETRIEVAL_DOCUMENT")
+    vectors = await embed_texts([chunk["content"] for chunk in chunks[:256]], task_type="RETRIEVAL_DOCUMENT")
     doc = UserDocument(user_id=user.id, filename=filename, file_type=suffix[1:], chunk_count=len(chunks))
     db.add(doc)
     await db.flush()
-    for index, (page_no, content) in enumerate(chunks):
+    for index, chunk in enumerate(chunks):
         vector = vectors[index] if vectors and index < len(vectors) else None
         db.add(DocumentChunk(
             document_id=doc.id,
             user_id=user.id,
-            page_number=page_no,
-            content=content,
+            page_number=chunk["page_number"],
+            content=chunk["content"],
+            structure=chunk["structure"],
             embedding=vector,
             embedding_model=settings.embedding_model if vector else None,
         ))
@@ -579,6 +583,7 @@ async def search_document_content(
             "file_type": file_type,
             "chunk_id": chunk.id,
             "page_number": chunk.page_number,
+            "structure": getattr(chunk, "structure", {}) or {},
             "snippet": excerpt,
         })
     return {"query": query, "results": results}
@@ -662,6 +667,7 @@ async def preview_document_chunks(
             {
                 "id": chunk.id,
                 "page_number": chunk.page_number,
+                "structure": getattr(chunk, "structure", {}) or {},
                 "content": (chunk.content or "")[:1200],
             }
             for chunk in chunks
@@ -768,6 +774,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": file_type,
             "page_number": chunk.page_number,
             "content": chunk.content,
+            "structure": getattr(chunk, "structure", {}) or {},
             "embedding": getattr(chunk, "embedding", None),
             "embedding_model": getattr(chunk, "embedding_model", None),
         }
@@ -813,6 +820,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
                 entry["retrieval_details"].append({
                     "chunk_id": item.get("chunk_id"),
                     "page_number": item.get("page_number"),
+                    "structure": item.get("structure", {}),
                     "retrieval_score": item.get("retrieval_score", 0.0),
                     "rerank_score": item.get("rerank_score", 0.0),
                     "retrieval_method": str(item.get("retrieval_method", "hybrid"))[:80],
@@ -851,6 +859,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             source["retrieval_details"].append({
                 "chunk_id": item.get("chunk_id"),
                 "page_number": item.get("page_number"),
+                "structure": item.get("structure", {}),
                 "retrieval_score": item.get("retrieval_score", 0.0),
                 "rerank_score": item.get("rerank_score", 0.0),
                 "retrieval_method": item.get("retrieval_method", "hybrid"),
@@ -868,7 +877,10 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
                         content = " | ".join(str(value) for value in values)
             except (TypeError, ValueError):
                 pass
+        structure = item.get("structure") or {}
         source = f"[Source: {item['filename']}"
+        if structure.get("section"):
+            source += f", section {str(structure['section'])[:120]}"
         if item["page_number"]:
             source += f", page {item['page_number']}"
         source += "]"
