@@ -107,7 +107,7 @@ _AGENT_KEYWORDS = {
     "research": ["research", "search", "search web", "latest", "current", "news", "ابحث", "دور على", "اخر اخبار", "آخر أخبار", "مصادر", "بحث عن"],
     "browser": ["browse", "website", "webpage", "open this site", "تصفح", "افتح الموقع", "اقرأ الرابط", "لخص الصفحة"],
     "coding": ["python", "javascript", "typescript", "code", "debug", "error", "traceback", "program", "كود", "برمجة", "خطأ", "ديباج"],
-    "email": ["email", "emails", "gmail", "inbox", "check my mail", "check inbox", "read my emails", "send mail", "draft mail", "ميل", "الميل", "شيك على الميل", "اتشيك", "ايميل", "إيميل", "بريد", "رسالة رسمية"],
+    "email": ["email", "emails", "gmail", "inbox", "check my mail", "check inbox", "read my emails", "send mail", "draft mail", "ميل", "الميل", "شيك على الميل", "اتشيك", "ايميل", "إيميل", "ايميلات", "إيميلات", "ايملات", "ايميلاتي", "إيميلاتي", "بريد", "رسالة رسمية"],
     "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data analysis", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
     "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
     "memory": ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
