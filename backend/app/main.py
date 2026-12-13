@@ -7,13 +7,14 @@ from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk
-from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, GmailConnection
+from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route
 from app.agents.tools import execute_native_agent
 from app.agents.retrieval import rank_document_chunks
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
+from app.integrations.gmail import build_authorization_url, complete_oauth, send_gmail_message
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
@@ -35,6 +36,39 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Authorization","Content-Type"])
+
+@app.post("/integrations/gmail/connect")
+async def gmail_connect(user: User = Depends(current_user)):
+    """Return a Google OAuth URL; the user must complete Google's consent screen."""
+    return {"authorization_url": build_authorization_url(user.id)}
+
+
+@app.get("/integrations/gmail/callback")
+async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_db)):
+    """OAuth redirect endpoint. The signed, expiring state binds the callback to its user."""
+    return await complete_oauth(code, state, db)
+
+
+@app.get("/integrations/gmail/status")
+async def gmail_status(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
+    return {"connected": bool(connection), "email": connection.email if connection else None}
+
+
+@app.delete("/integrations/gmail")
+async def gmail_disconnect(db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    connection = await db.scalar(select(GmailConnection).where(GmailConnection.user_id == user.id))
+    if connection:
+        await db.delete(connection)
+        await db.commit()
+    return {"disconnected": True}
+
+
+@app.post("/integrations/gmail/send")
+async def gmail_send(payload: GmailSendRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    # This endpoint is an explicit user action. Agent-generated text is never sent automatically.
+    return await send_gmail_message(user.id, [str(address) for address in payload.to], payload.subject, payload.body, db)
+
 
 @app.get("/health")
 async def health():
