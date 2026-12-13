@@ -367,7 +367,12 @@ async def agent_node(state: AstraState) -> AstraState:
     response = await generate_text(prompt)
     result = {"response": response, "agent": agent}
     if agent == "research":
+        quality_checks = validate_research_citations(response, research_sources)
+        if quality_checks["invalid_citations"] or quality_checks["unverified_urls"]:
+            response += "\\n\\nSource verification warning: some citation markers or URLs could not be matched to the retrieved source records."
+            result["response"] = response
         result["research_sources"] = research_sources
+        result["quality_checks"] = quality_checks
     return result
 
 
