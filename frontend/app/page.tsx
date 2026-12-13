@@ -705,14 +705,14 @@ export default function Home() {
 
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-            <div><strong>Browser access · Setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Save an approved website list for a future isolated browser session.</div></div>
-            <span style={{fontSize:11,padding:"4px 8px",borderRadius:20,border:"1px solid #8a6b3d",color:"#e6c58e"}}>Not active yet</span>
+            <div><strong>Browser access · Setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Save the website hostnames Astra is allowed to use in an isolated cloud browser run.</div></div>
+            <span style={{fontSize:11,padding:"4px 8px",borderRadius:20,border:"1px solid #8a6b3d",color:"#e6c58e"}}>Approval UI in progress</span>
           </div>
           <form onSubmit={saveBrowserSession} style={{display:"flex",gap:8,marginTop:12}}>
             <input value={browserDomains} onChange={e=>setBrowserDomains(e.target.value)} aria-label="Approved website hostnames" placeholder="example.com, docs.example.com" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
             <button type="submit" disabled={browserBusy || !browserDomains.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Saving...":"Save list"}</button>
           </form>
-          <p style={{fontSize:11,color:"#aaa6c2",margin:"8px 0 0"}}>This only stores your allowlist. Astra cannot open pages, click, sign in, or submit forms yet. No browser cookies or local Chrome data are accessed.</p>
+          <p style={{fontSize:11,color:"#aaa6c2",margin:"8px 0 0"}}>This panel manages your approved hostnames only. The backend now has a guarded cloud-browser execution and approval API, but the interactive approval controls are still being built. Browserbase stays disabled until its server-side credentials are configured. Astra never reads local Chrome cookies or profiles.</p>
           {browserSessions.map(session=><div key={session.session_id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"8px 0",borderTop:"1px solid rgba(255,255,255,.07)",marginTop:8}}>
             <div style={{minWidth:0}}><div style={{fontSize:12,color:"#eee",overflowWrap:"anywhere"}}>{session.allowed_domains.join(", ")}</div><div style={{fontSize:11,color:"#aaa6c2"}}>#{session.session_id} · {session.status}</div></div>
             {session.status!=="closed" && <button type="button" onClick={()=>void closeBrowserSession(session.session_id)} disabled={browserBusy} style={{padding:"6px 9px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Close</button>}
