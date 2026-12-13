@@ -1,0 +1,259 @@
+"""Ephemeral Browserbase execution for stateless API deployments.
+
+Each call creates one isolated remote browser session, executes a bounded action
+sequence, and releases the session. No browser state or recording is persisted
+between runs. This is deliberately suitable for Vercel-style request lifecycles.
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+
+from app.agents.browser_automation import (
+    BrowserAction,
+    BrowserActionKind,
+    BrowserPolicyError,
+    BrowserRunBudget,
+    action_requires_approval,
+    validate_action,
+    validate_target_url,
+)
+
+BROWSERBASE_API_URL = "https://www.browserbase.com/v1"
+MAX_ACTIONS_PER_RUN = 20
+MAX_SNAPSHOT_CHARS = 12_000
+MAX_SESSION_SECONDS = 300
+
+
+class BrowserProviderError(RuntimeError):
+    """A remote browser operation failed without a verified completion."""
+
+
+@dataclass(frozen=True)
+class BrowserbaseActionReceipt:
+    action_id: str
+    kind: str
+    status: str
+    verified: bool
+    origin: str | None
+    title: str | None
+    snapshot: str | None
+    completed_at: str
+    note: str
+
+
+@dataclass(frozen=True)
+class BrowserbaseRunReceipt:
+    provider: str
+    provider_session_id: str
+    status: str
+    actions: tuple[BrowserbaseActionReceipt, ...]
+    note: str
+
+
+def _default_playwright_factory():
+    from playwright.async_api import async_playwright
+
+    return async_playwright()
+
+
+class BrowserbaseProvider:
+    """Run approved structured actions in short-lived Browserbase sessions.
+
+    The API key and project ID are server-side only. A fresh Browserbase session
+    is created per run, with allowed-domain navigation restrictions and session
+    recording/logging disabled. No local browser profile is ever consulted.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        project_id: str,
+        *,
+        api_url: str = BROWSERBASE_API_URL,
+        http_client_factory: Callable[..., Any] = httpx.AsyncClient,
+        playwright_factory: Callable[[], Any] = _default_playwright_factory,
+    ) -> None:
+        if not api_key or not project_id:
+            raise ValueError("Browserbase API key and project ID are required.")
+        if not api_url.startswith("https://"):
+            raise ValueError("Browserbase API endpoint must use HTTPS.")
+        self._api_key = api_key
+        self._project_id = project_id
+        self._api_url = api_url.rstrip("/")
+        self._http_client_factory = http_client_factory
+        self._playwright_factory = playwright_factory
+
+    async def _create_remote_session(self, allowed_domains: set[str]) -> dict[str, Any]:
+        payload = {
+            "projectId": self._project_id,
+            "timeout": MAX_SESSION_SECONDS,
+            "browserSettings": {
+                "allowedDomains": sorted(allowed_domains),
+                "recordSession": False,
+                "logSession": False,
+            },
+        }
+        async with self._http_client_factory(timeout=20.0) as client:
+            response = await client.post(
+                f"{self._api_url}/sessions",
+                headers={
+                    "X-BB-API-Key": self._api_key,
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+            session = response.json()
+        if not isinstance(session, dict) or not session.get("id") or not session.get("connectUrl"):
+            raise BrowserProviderError("Browserbase returned an incomplete session response.")
+        return session
+
+    async def _release_remote_session(self, session_id: str) -> None:
+        # Browser.close normally ends the CDP session. This API fallback handles
+        # failures that happen before the websocket connection is established.
+        try:
+            async with self._http_client_factory(timeout=10.0) as client:
+                response = await client.post(
+                    f"{self._api_url}/sessions/{session_id}",
+                    headers={"X-BB-API-Key": self._api_key, "Content-Type": "application/json"},
+                    json={"status": "REQUEST_RELEASE"},
+                )
+                if response.status_code not in (200, 202, 204, 404, 409):
+                    response.raise_for_status()
+        except Exception:
+            # Never mask the original browser error with a cleanup error.
+            return
+
+    async def run_actions(
+        self,
+        user_id: str,
+        allowed_domains: set[str] | frozenset[str],
+        actions: list[BrowserAction],
+        *,
+        approved_action_indexes: set[int] | frozenset[int] = frozenset(),
+    ) -> BrowserbaseRunReceipt:
+        """Execute a single bounded run; each mutating action needs its own approval.
+
+        Approval grants must be consumed and bound to each exact action by the
+        authenticated API before this method is called. Indexes only carry that
+        already-verified decision into this provider boundary.
+        """
+        if not user_id or not str(user_id).strip():
+            raise PermissionError("An authenticated user is required.")
+        if not actions or len(actions) > MAX_ACTIONS_PER_RUN:
+            raise BrowserPolicyError("A browser run must contain between 1 and 20 actions.")
+        normalized_domains = frozenset(
+            str(domain).strip().lower().rstrip(".") for domain in allowed_domains
+        )
+        if not normalized_domains:
+            raise BrowserPolicyError("At least one approved website domain is required.")
+        if any(index < 0 or index >= len(actions) for index in approved_action_indexes):
+            raise BrowserPolicyError("The approval set contains an invalid action index.")
+
+        validated_actions: list[BrowserAction] = []
+        for index, action in enumerate(actions):
+            approved = index in approved_action_indexes
+            if action_requires_approval(action.kind) and not approved:
+                raise PermissionError("Every state-changing browser action requires explicit approval.")
+            validated_actions.append(
+                validate_action(action, normalized_domains, approved=approved)
+            )
+        BrowserRunBudget().validate_count(len(validated_actions))
+
+        remote_session = await self._create_remote_session(set(normalized_domains))
+        session_id = str(remote_session["id"])
+        receipts: list[BrowserbaseActionReceipt] = []
+        browser = None
+        manager = self._playwright_factory()
+        try:
+            playwright = await manager.start()
+            browser = await playwright.chromium.connect_over_cdp(
+                str(remote_session["connectUrl"]), timeout=15_000
+            )
+            contexts = browser.contexts
+            if not contexts:
+                raise BrowserProviderError("The remote browser did not provide a browser context.")
+            context = contexts[0]
+            pages = context.pages
+            page = pages[0] if pages else await context.new_page()
+
+            for action in validated_actions:
+                snapshot = None
+                verified = False
+                note = "The browser provider completed the requested interaction."
+                try:
+                    if action.kind is BrowserActionKind.NAVIGATE:
+                        await page.goto(action.url, wait_until="domcontentloaded", timeout=15_000)
+                    elif action.kind is BrowserActionKind.SNAPSHOT:
+                        snapshot = (await page.locator("body").inner_text(timeout=8_000))[:MAX_SNAPSHOT_CHARS]
+                        verified = True
+                    elif action.kind is BrowserActionKind.CLICK:
+                        await page.locator(action.selector).click(timeout=8_000)
+                    elif action.kind is BrowserActionKind.FILL:
+                        locator = page.locator(action.selector)
+                        await locator.fill(action.value, timeout=8_000)
+                        verified = await locator.input_value(timeout=3_000) == action.value
+                    elif action.kind is BrowserActionKind.SELECT_OPTION:
+                        locator = page.locator(action.selector)
+                        await locator.select_option(action.value, timeout=8_000)
+                        verified = await locator.input_value(timeout=3_000) == action.value
+                    elif action.kind is BrowserActionKind.PRESS:
+                        await page.locator(action.selector).press(action.value, timeout=8_000)
+                    elif action.kind is BrowserActionKind.SCROLL:
+                        await page.mouse.wheel(0, 700)
+                        verified = True
+
+                    current_url = page.url
+                    if current_url.startswith("https://"):
+                        validate_target_url(current_url, normalized_domains)
+                    parsed = urlsplit(current_url) if current_url.startswith("https://") else None
+                    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed else None
+                    title = (await page.title())[:300] if current_url else None
+                    if action.kind is BrowserActionKind.NAVIGATE:
+                        verified = bool(origin and validate_target_url(current_url, normalized_domains))
+                    if action.kind in {BrowserActionKind.CLICK, BrowserActionKind.PRESS}:
+                        note = "Action dispatched; its business-level outcome is not yet independently verified."
+                    receipts.append(
+                        BrowserbaseActionReceipt(
+                            action_id=uuid4().hex,
+                            kind=action.kind.value,
+                            status="completed",
+                            verified=verified,
+                            origin=origin,
+                            title=title,
+                            snapshot=snapshot,
+                            completed_at=datetime.now(timezone.utc).isoformat(),
+                            note=note,
+                        )
+                    )
+                except Exception as exc:
+                    raise BrowserProviderError(
+                        f"Browser action {action.kind.value} failed; completion was not verified."
+                    ) from exc
+
+            return BrowserbaseRunReceipt(
+                provider="browserbase",
+                provider_session_id=session_id,
+                status="completed",
+                actions=tuple(receipts),
+                note="Ephemeral cloud browser run completed. The remote session is released after this request.",
+            )
+        finally:
+            if browser is not None:
+                try:
+                    await browser.close()
+                except Exception:
+                    await self._release_remote_session(session_id)
+            else:
+                await self._release_remote_session(session_id)
+            try:
+                await manager.stop()
+            except Exception:
+                pass
