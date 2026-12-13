@@ -50,7 +50,8 @@ async def test_memory_agent_deletes_memory_by_id():
     db = FakeDb(item=memory)
     response = await execute_native_agent("memory", "delete memory 7", 5, db)
     assert db.deleted is memory
-    assert db.commits == 1
+    assert db.commits == 0
+    assert db.flushes == 1
     assert "deleted" in response.lower()
 
 
