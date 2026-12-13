@@ -70,3 +70,75 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
     assert result["agents_used"] == ["research", "task"]
     assert result["response"] == "Research findings [S1], followed by an implementation plan."
     assert [call[0] for call in calls] == ["search", "research", "task", "coordinator"]
+
+
+
+def test_url_summary_and_action_plan_routes_through_browser_then_task():
+    message = "Read and summarize https://example.com/guide, then create an action plan"
+    assert build_collaboration_plan(message) == ["browser", "task"]
+    assert route(message) == "coordinator"
+
+
+def test_url_only_or_summary_only_does_not_trigger_multi_agent_workflow():
+    assert route("Summarize https://example.com/guide") == "browser"
+    assert route("Summarize the latest AI research") == "research"
+
+
+@pytest.mark.asyncio
+async def test_coordinator_stops_after_failed_dependency_and_reports_partial_trace(monkeypatch):
+    calls = []
+
+    async def fake_agent_node(state):
+        agent = state["agent"]
+        calls.append(agent)
+        if agent == "research":
+            return {"response": "Research result [S1]"}
+        raise RuntimeError("Task specialist unavailable")
+
+    async def fake_generate_text(prompt):
+        assert "research: completed" in prompt
+        assert "task: failed" in prompt
+        assert "Research result [S1]" in prompt
+        return "Partial result: research completed; task planning failed."
+
+    monkeypatch.setattr(graph_module, "agent_node", fake_agent_node)
+    monkeypatch.setattr(graph_module, "generate_text", fake_generate_text)
+
+    result = await graph_module.coordinator_node({
+        "message": "Research the latest AI agent trends and create an action plan",
+    })
+
+    assert calls == ["research", "task"]
+    assert result["agents_used"] == ["research"]
+    assert result["workflow_status"] == "partial"
+    assert result["workflow_trace"] == [
+        {"agent": "research", "status": "completed"},
+        {"agent": "task", "status": "failed"},
+    ]
+    assert "Partial result" in result["response"]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_times_out_a_specialist_and_does_not_claim_completion(monkeypatch):
+    import asyncio
+
+    async def slow_agent_node(state):
+        await asyncio.sleep(0.05)
+        return {"response": "Too late"}
+
+    async def fake_generate_text(prompt):
+        assert "research: timed_out" in prompt
+        return "Research step timed out; no plan was produced."
+
+    monkeypatch.setattr(graph_module, "AGENT_TIMEOUT_SECONDS", 0.001)
+    monkeypatch.setattr(graph_module, "agent_node", slow_agent_node)
+    monkeypatch.setattr(graph_module, "generate_text", fake_generate_text)
+
+    result = await graph_module.coordinator_node({
+        "message": "Research the latest AI agent trends and create an action plan",
+    })
+
+    assert result["agents_used"] == []
+    assert result["workflow_status"] == "failed"
+    assert result["workflow_trace"] == [{"agent": "research", "status": "timed_out"}]
+    assert "timed out" in result["response"]
