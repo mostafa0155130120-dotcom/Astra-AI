@@ -12,7 +12,9 @@ def test_hybrid_retrieval_returns_relevant_chunks_with_method_metadata():
 
     assert results
     assert "dictionary" in results[0]["content"].lower()
-    assert results[0]["retrieval_method"] == "hybrid_bm25_tfidf_rrf_mmr"
+    assert results[0]["retrieval_method"] == "hybrid_bm25_tfidf_rrf_rerank_mmr"
+    assert results[0]["rerank_score"] > 0
+    assert results[0]["retrieval_reason"]
     assert results[0]["retrieval_score"] > 0
 
 
