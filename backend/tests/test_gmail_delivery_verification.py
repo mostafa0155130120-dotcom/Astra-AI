@@ -438,3 +438,23 @@ async def test_conversation_agent_runs_hides_conversations_owned_by_other_users(
     with pytest.raises(HTTPException) as error:
         await conversation_agent_runs(17, ForeignConversationDb(), SimpleNamespace(id=999))
     assert error.value.status_code == 404
+
+
+def test_agent_run_conversation_link_migration_is_additive_and_idempotent():
+    from sqlalchemy import create_engine, inspect, text
+    from app.main import _ensure_agent_run_conversation_column
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE conversations (id INTEGER PRIMARY KEY)"))
+        connection.execute(text(
+            "CREATE TABLE agent_runs (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL)"
+        ))
+        _ensure_agent_run_conversation_column(connection)
+        _ensure_agent_run_conversation_column(connection)
+        columns = {column["name"] for column in inspect(connection).get_columns("agent_runs")}
+        indexes = {index["name"] for index in inspect(connection).get_indexes("agent_runs")}
+
+    assert "conversation_id" in columns
+    assert "ix_agent_runs_conversation_id" in indexes
+    engine.dispose()
