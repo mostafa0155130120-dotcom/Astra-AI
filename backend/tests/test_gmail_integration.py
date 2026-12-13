@@ -69,6 +69,10 @@ class FakeApprovalDb:
     async def commit(self):
         self.commits += 1
 
+    async def flush(self):
+        if self.added is not None and getattr(self.added, "id", None) is None:
+            self.added.id = 91
+
     async def refresh(self, item):
         if getattr(item, "id", None) is None:
             item.id = 91
