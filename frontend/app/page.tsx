@@ -52,6 +52,10 @@ export default function Home() {
   const [conversations,setConversations] = useState<ConversationItem[]>([]);
   const [loadingConversationId,setLoadingConversationId] = useState<number | null>(null);
   const [conversationNotice,setConversationNotice] = useState("");
+  const [conversationSearch,setConversationSearch] = useState("");
+  const [editingConversationId,setEditingConversationId] = useState<number | null>(null);
+  const [editingConversationTitle,setEditingConversationTitle] = useState("");
+  const [savingConversation,setSavingConversation] = useState(false);
   const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
@@ -68,9 +72,10 @@ export default function Home() {
   const [gmailNotice,setGmailNotice] = useState("");
   const [gmailApproval,setGmailApproval] = useState<GmailApproval | null>(null);
 
-  async function refreshConversations(accessToken: string) {
+  async function refreshConversations(accessToken: string, query = conversationSearch) {
     try {
-      const res = await fetch("/api/conversations", {
+      const url = "/api/conversations" + (query.trim() ? "?q=" + encodeURIComponent(query.trim()) : "");
+      const res = await fetch(url, {
         headers: { Authorization: "Bearer " + accessToken },
       });
       if (!res.ok) throw new Error("Could not load conversations");
@@ -353,6 +358,48 @@ export default function Home() {
     }
   }
 
+  async function saveConversationTitle(id: number) {
+    const title = editingConversationTitle.trim();
+    if (!title || title.length > 200 || !token || savingConversation) return;
+    setSavingConversation(true);
+    try {
+      const res = await fetch("/api/conversations/" + id + "?title=" + encodeURIComponent(title), {
+        method: "PATCH",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{ id: number; title: string } | { detail?: string }>(res);
+      if (!res.ok) throw new Error("detail" in data && data.detail ? data.detail : "تعذر إعادة تسمية المحادثة.");
+      setEditingConversationId(null);
+      setEditingConversationTitle("");
+      await refreshConversations(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر إعادة تسمية المحادثة.");
+    } finally {
+      setSavingConversation(false);
+    }
+  }
+
+  async function removeConversation(id: number) {
+    if (!token || busy || loadingConversationId !== null) return;
+    if (!window.confirm("هل أنت متأكد من حذف هذه المحادثة ورسائلها وسجل تشغيلاتها؟ لا يمكن التراجع عن الحذف.")) return;
+    setSavingConversation(true);
+    try {
+      const res = await fetch("/api/conversations/" + id, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse<{ deleted?: boolean; detail?: string }>(res);
+      if (!res.ok || !data.deleted) throw new Error(data.detail || "تعذر حذف المحادثة.");
+      if (conversationId === id) startNewConversation();
+      setConversations(items => items.filter(item => item.id !== id));
+      setEditingConversationId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر حذف المحادثة.");
+    } finally {
+      setSavingConversation(false);
+    }
+  }
+
   async function openConversation(id: number) {
     if (!token || busy || loadingConversationId === id) return;
     setLoadingConversationId(id);
@@ -474,11 +521,28 @@ export default function Home() {
         <div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div>
         <div className="conversation-panel">
           <div className="conversation-panel-heading"><span>YOUR CHATS</span><button type="button" onClick={startNewConversation} disabled={busy || loadingConversationId !== null}>＋ New</button></div>
+          <form className="conversation-search" onSubmit={e=>{e.preventDefault();if(token)void refreshConversations(token,conversationSearch);}}>
+            <input value={conversationSearch} onChange={e=>setConversationSearch(e.target.value)} placeholder="Search chats and messages…" aria-label="Search conversations" />
+            <button type="submit" disabled={!token || savingConversation}>Search</button>
+            {conversationSearch && <button type="button" aria-label="Clear search" onClick={()=>{setConversationSearch("");if(token)void refreshConversations(token,"");}}>×</button>}
+          </form>
           <div className="conversation-list">
-            {conversations.length === 0 ? <p className="conversation-empty">No conversations yet.</p> : conversations.map(item=><button type="button" key={item.id} title={item.title} disabled={busy || loadingConversationId !== null} aria-current={conversationId===item.id?"page":undefined} className={"conversation-item "+(conversationId===item.id?"active":"")} onClick={()=>openConversation(item.id)}>
-              <span>{item.title || "New conversation"}</span>
-              {loadingConversationId===item.id && <small>Loading…</small>}
-            </button>)}
+            {conversations.length === 0 ? <p className="conversation-empty">{conversationSearch.trim()?"No matching conversations.":"No conversations yet."}</p> : conversations.map(item=><div className={"conversation-row "+(conversationId===item.id?"active":"")} key={item.id}>
+              {editingConversationId===item.id ? <form className="conversation-rename" onSubmit={e=>{e.preventDefault();void saveConversationTitle(item.id);}}>
+                <input autoFocus value={editingConversationTitle} maxLength={200} onChange={e=>setEditingConversationTitle(e.target.value)} aria-label="Conversation title" />
+                <button type="submit" disabled={savingConversation || !editingConversationTitle.trim()}>Save</button>
+                <button type="button" disabled={savingConversation} onClick={()=>setEditingConversationId(null)}>×</button>
+              </form> : <>
+                <button type="button" title={item.title} disabled={busy || loadingConversationId!==null || savingConversation} aria-current={conversationId===item.id?"page":undefined} className="conversation-item" onClick={()=>openConversation(item.id)}>
+                  <span>{item.title || "New conversation"}</span>
+                  {loadingConversationId===item.id && <small>Loading…</small>}
+                </button>
+                <div className="conversation-actions">
+                  <button type="button" title="Rename conversation" aria-label={"Rename "+item.title} disabled={busy || loadingConversationId!==null || savingConversation} onClick={()=>{setEditingConversationId(item.id);setEditingConversationTitle(item.title);}}>✎</button>
+                  <button type="button" title="Delete conversation" aria-label={"Delete "+item.title} disabled={busy || loadingConversationId!==null || savingConversation} onClick={()=>void removeConversation(item.id)}>×</button>
+                </div>
+              </>}
+            </div>)}
           </div>
           {conversationNotice && <p className="conversation-empty" role="status">{conversationNotice}</p>}
         </div>
