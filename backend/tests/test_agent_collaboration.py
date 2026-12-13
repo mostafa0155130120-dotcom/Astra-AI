@@ -68,5 +68,6 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
     })
 
     assert result["agent"] == "coordinator"
+    assert result["agents_used"] == ["research", "task"]
     assert result["response"] == "Research findings [S1], followed by an implementation plan."
     assert [call[0] for call in calls] == ["search", "research", "task", "coordinator"]
