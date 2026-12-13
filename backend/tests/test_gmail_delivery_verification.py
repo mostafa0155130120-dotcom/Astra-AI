@@ -325,3 +325,40 @@ async def test_tool_execution_history_returns_not_found_for_another_users_run():
     with pytest.raises(HTTPException) as error:
         await get_agent_tool_executions(91, MissingRunDb(), SimpleNamespace(id=999))
     assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_agent_run_failure_persists_safe_tool_trace_after_rollback():
+    from app.main import _mark_agent_run_failed
+
+    class CaptureDb:
+        def __init__(self):
+            self.added = []
+            self.committed = False
+
+        def add(self, row):
+            self.added.append(row)
+
+        async def scalar(self, statement):
+            return SimpleNamespace(id=91, user_id=8, status="running", output_text=None)
+
+        async def commit(self):
+            self.committed = True
+
+    db = CaptureDb()
+    trace = [{
+        "tool": "task.complete",
+        "operation": "update",
+        "status": "completed",
+        "verified": True,
+        "attempts": 1,
+        "task_description": "private task details",
+    }]
+    await _mark_agent_run_failed(db, 91, 8, trace)
+
+    assert db.committed is True
+    assert len(db.added) == 1
+    assert db.added[0].user_id == 8
+    assert db.added[0].agent_run_id == 91
+    assert db.added[0].status == "completed"
+    assert db.added[0].details == {}
