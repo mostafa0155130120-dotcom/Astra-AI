@@ -15,6 +15,7 @@ type BrowserActionDraft = { kind: BrowserActionKind; url?: string; selector?: st
 type BrowserApprovalItem = { approval_id: number; status: "pending" | "approved" | "rejected"; action: BrowserActionDraft };
 type BrowserRunResult = { provider: string; provider_session_id: string; status: string; actions: Array<{ kind: string; status: string; verified: boolean; origin: string | null; title: string | null; snapshot: string | null; note: string }>; note: string };
 type BrowserCookiePolicy = "reject_optional" | "accept_all" | "ask";
+type BrowserPlanResponse = { explanation: string; actions: BrowserActionDraft[]; requires_approval_indexes: number[]; auto_execution: false };
 type GmailMessage = { id: string; thread_id: string | null; from: string; to: string; subject: string; date: string; snippet: string };
 type GmailMessageDetail = GmailMessage & { body: string; account: string };
 type ToolExecution = { id: number; tool: string; operation: string; status: string; verified: boolean; attempts: number; details: Record<string, string | number | boolean | null>; created_at: string };
@@ -85,6 +86,7 @@ export default function Home() {
   const [browserNotice,setBrowserNotice] = useState("");
   const [browserSelectedSessionId,setBrowserSelectedSessionId] = useState<number | "">("");
   const [browserCookiePolicy,setBrowserCookiePolicy] = useState<BrowserCookiePolicy>("reject_optional");
+  const [browserPlanInstruction,setBrowserPlanInstruction] = useState("");
   const [browserPlan,setBrowserPlan] = useState<BrowserActionDraft[]>([{kind:"navigate",url:"https://example.com"}]);
   const [browserApprovals,setBrowserApprovals] = useState<Record<number,BrowserApprovalItem>>({});
   const [browserRunResult,setBrowserRunResult] = useState<BrowserRunResult | null>(null);
@@ -280,6 +282,24 @@ export default function Home() {
     setBrowserPlan(items => [...items, {kind:"snapshot"}]);
     setBrowserApprovals({});
     setBrowserRunResult(null);
+  }
+
+  async function planBrowserTask() {
+    if (!token || !browserSelectedSessionId || !browserPlanInstruction.trim()) return;
+    setBrowserBusy(true); setBrowserNotice(""); setBrowserApprovals({}); setBrowserRunResult(null);
+    try {
+      const res = await fetch("/api/browser/plan", {
+        method:"POST",
+        headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+        body:JSON.stringify({session_id:browserSelectedSessionId,instruction:browserPlanInstruction.trim()}),
+      });
+      const data = await readApiResponse<BrowserPlanResponse & {detail?:string}>(res);
+      if (!res.ok) throw new Error(data.detail || "Astra could not prepare a browser plan");
+      setBrowserPlan(data.actions);
+      setBrowserNotice(data.explanation+" Review the steps, then prepare approvals. Nothing has run yet.");
+    } catch (err) {
+      setBrowserNotice(err instanceof Error ? err.message : "Astra could not prepare a browser plan");
+    } finally { setBrowserBusy(false); }
   }
 
   async function prepareBrowserApprovals() {
@@ -827,6 +847,12 @@ export default function Home() {
                 <option value="accept_all">Accept all cookies (my explicit choice)</option>
               </select>
               <p style={{fontSize:11,color:"#aaa6c2",margin:"0 0 3px"}}>Guest mode is normal: cookie consent does not require a website account. Astra will reject optional cookies when a clear button exists; it will never silently choose Accept all.</p>
+            </div>
+            <div style={{padding:10,borderRadius:8,border:"1px solid rgba(129,117,232,.3)",background:"rgba(129,117,232,.07)",marginBottom:10}}>
+              <label htmlFor="browser-task-instruction" style={{fontSize:12,color:"#e5e0ff"}}>Tell Astra what to do</label>
+              <textarea id="browser-task-instruction" value={browserPlanInstruction} onChange={e=>setBrowserPlanInstruction(e.target.value)} placeholder="Example: Open example.com and summarize the main sections." rows={2} maxLength={3000} style={{width:"100%",boxSizing:"border-box",marginTop:6,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",resize:"vertical"}} />
+              <button type="button" onClick={()=>void planBrowserTask()} disabled={browserBusy || !browserSelectedSessionId || !browserPlanInstruction.trim() || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute} style={{marginTop:7,padding:"8px 11px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Planning...":"Ask Astra to build the plan"}</button>
+              <p style={{fontSize:10,color:"#aaa6c2",margin:"6px 0 0"}}>Astra proposes steps only. It does not execute them; every click, form entry, selection, or key press still needs your approval.</p>
             </div>
             <div style={{display:"grid",gap:8}}>
               {browserPlan.map((action,index)=><div key={index} style={{padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625"}}>
