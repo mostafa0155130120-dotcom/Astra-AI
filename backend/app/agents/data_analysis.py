@@ -1,5 +1,6 @@
 import json
 import math
+import re
 import statistics
 from collections import Counter
 from itertools import combinations
@@ -118,14 +119,140 @@ def analyze_csv_rows(filename: str, rows: list[list[str]]) -> str:
     return "\n".join(report)
 
 
-def build_csv_analysis_context(documents: list[tuple[str, list[str]]]) -> str:
-    """Profile CSV data and every non-empty worksheet in uploaded XLSX workbooks."""
+def _normalize_query(value: str) -> str:
+    text = str(value or "").casefold().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    return " ".join(text.split())
+
+
+def _table_rows_from_chunks(chunks: list) -> list[list[str]]:
+    """Decode current structured chunks and legacy serialized CSV row chunks."""
+    structured = []
+    legacy = []
+    for item in chunks:
+        if isinstance(item, tuple) and len(item) == 2:
+            content, structure = item
+        else:
+            content, structure = item, {}
+        structure = structure if isinstance(structure, dict) else {}
+        headers = structure.get("headers")
+        values = structure.get("values")
+        if isinstance(headers, list) and isinstance(values, list):
+            structured.append((
+                structure.get("row_number", 0),
+                [str(value) if value is not None else "" for value in headers],
+                [str(value) if value is not None else "" for value in values],
+            ))
+        elif isinstance(content, str):
+            legacy.extend(decode_csv_rows([content]))
+    if structured:
+        structured.sort(key=lambda item: item[0] if isinstance(item[0], int) else 0)
+        headers = structured[0][1]
+        return [headers] + [values for _, _, values in structured]
+    return legacy
+
+
+def answer_table_question(filename: str, rows: list[list[str]], query: str) -> str:
+    """Compute explicit single-column aggregates, optionally grouped by a named category."""
+    if len(rows) < 2:
+        return ""
+    headers = [str(value).strip() or f"column_{index + 1}" for index, value in enumerate(rows[0])]
+    normalized_query = _normalize_query(query)
+    normalized_headers = [_normalize_query(header) for header in headers]
+    matched_columns = [
+        (index, header)
+        for index, header in enumerate(normalized_headers)
+        if header and re.search(r"(?<!\w)" + re.escape(header) + r"(?!\w)", normalized_query)
+    ]
+    operation = None
+    operation_terms = {
+        "sum": ("sum", "total", "كمية", "مجموع", "اجمالي", "إجمالي"),
+        "average": ("average", "avg", "mean", "متوسط", "المتوسط"),
+        "minimum": ("minimum", "min", "lowest", "smallest", "اقل", "أقل", "ادنى", "أدنى"),
+        "maximum": ("maximum", "max", "highest", "largest", "اعلى", "أعلى", "اكبر", "أكبر"),
+        "count": ("count", "how many", "عدد", "كام", "كم عدد"),
+    }
+    for candidate, terms in operation_terms.items():
+        if any(_normalize_query(term) in normalized_query for term in terms):
+            operation = candidate
+            break
+    if operation is None:
+        return ""
+    records = [row for row in rows[1:] if any(str(value).strip() for value in row)]
+    if operation == "count" and not matched_columns:
+        return f"Deterministic calculation for {filename}: row count = {len(records)}."
+    if not matched_columns:
+        return (
+            f"Deterministic calculation for {filename} was not run: the question does not name a column exactly. "
+            f"Available columns: {', '.join(headers[:30])}."
+        )
+    target_index, _ = matched_columns[0]
+    numeric_records = []
+    for row_index, row in enumerate(records, start=2):
+        if target_index < len(row):
+            value = _number(str(row[target_index]))
+            if value is not None:
+                numeric_records.append((row_index, value, row))
+    if operation == "count":
+        return f"Deterministic calculation for {filename}: non-empty values in '{headers[target_index]}' = {sum(bool(str(row[target_index]).strip()) for row in records if target_index < len(row))}."
+    if not numeric_records:
+        return f"Deterministic calculation for {filename}: '{headers[target_index]}' has no valid numeric values."
+    values = [value for _, value, _ in numeric_records]
+    if operation == "sum":
+        result, label = sum(values), "sum"
+    elif operation == "average":
+        result, label = statistics.mean(values), "average"
+    elif operation == "minimum":
+        row_index, result, _ = min(numeric_records, key=lambda item: item[1])
+        label = f"minimum (source row {row_index})"
+    else:
+        row_index, result, _ = max(numeric_records, key=lambda item: item[1])
+        label = f"maximum (source row {row_index})"
+    output = [
+        f"Deterministic calculation for {filename}:",
+        f"- Column: {headers[target_index]}",
+        f"- Operation: {label}",
+        f"- Result: {result:.8g}",
+        f"- Valid numeric values: {len(values)} of {len(records)} rows",
+    ]
+    group_terms = (" by ", " per ", " حسب ", " لكل ", "group by", "grouped by")
+    if any(term in f" {normalized_query} " for term in group_terms):
+        group_columns = [
+            (index, header) for index, header in matched_columns[1:]
+            if index != target_index
+        ]
+        if group_columns:
+            group_index, _ = group_columns[0]
+            groups = {}
+            for row in records:
+                if group_index >= len(row) or target_index >= len(row):
+                    continue
+                key = str(row[group_index]).strip() or "(blank)"
+                number = _number(str(row[target_index]))
+                if number is not None:
+                    groups.setdefault(key, []).append(number)
+            output.append(f"- Grouped by: {headers[group_index]}")
+            for key, group_values in sorted(groups.items(), key=lambda item: item[0].casefold())[:30]:
+                if operation == "sum":
+                    grouped_result = sum(group_values)
+                elif operation == "average":
+                    grouped_result = statistics.mean(group_values)
+                elif operation == "minimum":
+                    grouped_result = min(group_values)
+                elif operation == "maximum":
+                    grouped_result = max(group_values)
+                else:
+                    grouped_result = len(group_values)
+                output.append(f"  - {key}: {grouped_result:.8g} (n={len(group_values)})")
+    return "\n".join(output)
+
+
+def build_csv_analysis_context(documents: list[tuple[str, list]], query: str = "") -> str:
+    """Profile uploaded CSV/XLSX data and add exact, deterministic requested calculations."""
     reports = []
     for filename, serialized_rows in documents:
-        rows = decode_csv_rows(serialized_rows)
+        rows = _table_rows_from_chunks(serialized_rows)
         if not rows:
             continue
-
         sheets: list[tuple[str, list[list[str]]]] = []
         current_name = "default"
         current_rows: list[list[str]] = []
@@ -146,9 +273,12 @@ def build_csv_analysis_context(documents: list[tuple[str, list[str]]]) -> str:
                 sheets.append((current_name, current_rows))
         else:
             sheets.append((current_name, rows))
-
         for sheet_name, sheet_rows in sheets:
-            if sheet_rows:
-                report_name = filename if not has_sheet_markers else f"{filename} — worksheet: {sheet_name}"
-                reports.append(analyze_csv_rows(report_name, sheet_rows[:5001]))
+            if not sheet_rows:
+                continue
+            report_name = filename if not has_sheet_markers else f"{filename} — worksheet: {sheet_name}"
+            reports.append(analyze_csv_rows(report_name, sheet_rows[:5001]))
+            question_result = answer_table_question(report_name, sheet_rows[:5001], query)
+            if question_result:
+                reports.append(question_result)
     return "\n\n".join(reports)
