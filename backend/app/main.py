@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,7 +47,8 @@ async def gmail_connect(user: User = Depends(current_user)):
 @app.get("/integrations/gmail/callback")
 async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_db)):
     """OAuth redirect endpoint. The signed, expiring state binds the callback to its user."""
-    return await complete_oauth(code, state, db)
+    await complete_oauth(code, state, db)
+    return RedirectResponse(url=settings.frontend_url.rstrip('/') + '/?gmail=connected', status_code=303)
 
 
 @app.get("/integrations/gmail/status")
