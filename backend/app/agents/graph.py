@@ -211,8 +211,13 @@ async def coordinator_node(state: AstraState) -> AstraState:
         else "failed"
     )
     if not handoffs:
+        failed_step = workflow_trace[-1] if workflow_trace else {"agent": "specialist", "status": "failed"}
+        reason = "timed out" if failed_step["status"] == "timed_out" else "failed"
         return {
-            "response": "I couldn't complete the multi-agent workflow because the first specialist did not return a usable result. Please try again.",
+            "response": (
+                f"I couldn't complete the multi-agent workflow because the {failed_step['agent']} specialist {reason}. "
+                "No downstream specialist was started, so no complete plan or result is available. Please try again."
+            ),
             "agent": "coordinator",
             "agents_used": [],
             "workflow_trace": workflow_trace,
