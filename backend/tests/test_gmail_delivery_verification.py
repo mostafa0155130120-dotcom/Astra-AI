@@ -123,3 +123,50 @@ async def test_gmail_verified_provider_result_records_message_id(monkeypatch):
     assert trace[0]["verification"] == "verified"
     assert trace[0]["message_id"] == "provider-message-42"
     assert trace[0]["automatic_retry"] is False
+
+
+@pytest.mark.asyncio
+async def test_gmail_approval_status_exposes_redacted_execution_history():
+    approval = SimpleNamespace(
+        id=43,
+        user_id=8,
+        action="gmail.send.sent",
+        approved=True,
+        created_at=datetime.now(timezone.utc),
+        payload={
+            "to": ["recipient@example.com"],
+            "subject": "Hello",
+            "body": "Do not expose this private body",
+            "delivery": {
+                "message_id": "provider-message-43",
+                "thread_id": "thread-43",
+                "account": "owner@example.com",
+            },
+            "execution_trace": [{
+                "tool": "gmail.send",
+                "status": "completed",
+                "verification": "verified",
+            }],
+        },
+    )
+    db = FakeApprovalDb(approval)
+
+    result = await main_module.get_gmail_approval_status(43, db, SimpleNamespace(id=8))
+
+    assert result["status"] == "sent"
+    assert result["approved"] is True
+    assert result["delivery"]["message_id"] == "provider-message-43"
+    assert result["execution_trace"][0]["verification"] == "verified"
+    assert "body" not in result
+
+
+@pytest.mark.asyncio
+async def test_gmail_approval_status_does_not_disclose_other_users_approval():
+    class MissingApprovalDb:
+        async def scalar(self, statement):
+            return None
+
+    with pytest.raises(HTTPException) as error:
+        await main_module.get_gmail_approval_status(43, MissingApprovalDb(), SimpleNamespace(id=999))
+
+    assert error.value.status_code == 404
