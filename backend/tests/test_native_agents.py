@@ -72,7 +72,7 @@ async def test_memory_save_persists_content_for_current_user():
 
 @pytest.mark.asyncio
 async def test_memory_search_does_not_match_other_users_data():
-    memory = SimpleNamespace(category="project", content="Astra AI uses FastAPI")
+    memory = SimpleNamespace(id=3, category="project", content="Astra AI uses FastAPI")
     db = FakeDb(existing_memories=[memory])
     response = await execute_native_agent("memory", "Astra AI", 9, db)
     assert "Astra AI" in response
