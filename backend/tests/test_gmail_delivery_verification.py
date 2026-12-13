@@ -505,3 +505,121 @@ async def test_conversation_list_returns_empty_list_when_user_has_no_chats():
             return EmptyConversationRows()
 
     assert await conversations(EmptyConversationListDb(), SimpleNamespace(id=999)) == []
+
+
+@pytest.mark.asyncio
+async def test_conversation_search_filters_owned_titles_and_message_content():
+    from app.main import conversations
+
+    class SearchRows:
+        def __iter__(self):
+            return iter([SimpleNamespace(id=41, title="Research notes", created_at=datetime.now(timezone.utc))])
+
+    class SearchDb:
+        statement = None
+
+        async def scalars(self, statement):
+            self.statement = statement
+            return SearchRows()
+
+    db = SearchDb()
+    result = await conversations("quantum", db, SimpleNamespace(id=8))
+    sql = str(db.statement).lower()
+
+    assert result[0]["id"] == 41
+    assert "conversations.user_id" in sql
+    assert "conversations.title ilike" in sql
+    assert "messages.content ilike" in sql
+    assert "messages.conversation_id" in sql
+    assert db.statement._limit_clause.value == 50
+
+
+@pytest.mark.asyncio
+async def test_rename_conversation_trims_title_and_checks_owner():
+    from app.main import rename_conversation
+
+    conversation = SimpleNamespace(id=41, user_id=8, title="Old title")
+
+    class RenameDb:
+        committed = False
+
+        async def scalar(self, statement):
+            return conversation
+
+        async def commit(self):
+            self.committed = True
+
+    db = RenameDb()
+    result = await rename_conversation(41, "  Updated title  ", db, SimpleNamespace(id=8))
+    assert result == {"id": 41, "title": "Updated title"}
+    assert conversation.title == "Updated title"
+    assert db.committed is True
+
+
+@pytest.mark.asyncio
+async def test_rename_conversation_rejects_blank_or_overlong_titles():
+    from app.main import rename_conversation
+
+    class UnusedDb:
+        async def scalar(self, statement):
+            raise AssertionError("Invalid title must be rejected before querying.")
+
+    for title in ("   ", "x" * 201):
+        with pytest.raises(HTTPException) as error:
+            await rename_conversation(41, title, UnusedDb(), SimpleNamespace(id=8))
+        assert error.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_rename_conversation_hides_other_users_conversations():
+    from app.main import rename_conversation
+
+    class ForeignDb:
+        async def scalar(self, statement):
+            return None
+
+    with pytest.raises(HTTPException) as error:
+        await rename_conversation(41, "Updated", ForeignDb(), SimpleNamespace(id=999))
+    assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_delete_conversation_deletes_only_owned_conversation():
+    from app.main import delete_conversation
+
+    conversation = SimpleNamespace(id=41, user_id=8)
+
+    class DeleteDb:
+        deleted = None
+        committed = False
+
+        async def scalar(self, statement):
+            return conversation
+
+        async def delete(self, item):
+            self.deleted = item
+
+        async def commit(self):
+            self.committed = True
+
+    db = DeleteDb()
+    result = await delete_conversation(41, db, SimpleNamespace(id=8))
+    assert result == {"deleted": True, "conversation_id": 41}
+    assert db.deleted is conversation
+    assert db.committed is True
+
+
+@pytest.mark.asyncio
+async def test_delete_conversation_hides_other_users_conversations():
+    from app.main import delete_conversation
+
+    class ForeignDb:
+        async def scalar(self, statement):
+            return None
+
+        async def delete(self, item):
+            raise AssertionError("Must not delete another user's conversation.")
+
+    with pytest.raises(HTTPException) as error:
+        await delete_conversation(41, ForeignDb(), SimpleNamespace(id=999))
+    assert error.value.status_code == 404
