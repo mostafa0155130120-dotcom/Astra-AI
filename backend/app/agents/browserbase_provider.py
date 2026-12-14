@@ -397,9 +397,12 @@ class BrowserbaseProvider:
                 try:
                     await browser.close()
                 except Exception:
-                    await self._release_remote_session(session_id)
-            else:
-                await self._release_remote_session(session_id)
+                    # Always attempt the provider-side release even when the
+                    # local CDP connection cannot be closed cleanly.
+                    pass
+            # Closing the local CDP connection does not guarantee that the
+            # Browserbase session is released; explicitly release it every time.
+            await self._release_remote_session(session_id)
             try:
                 await manager.stop()
             except Exception:
