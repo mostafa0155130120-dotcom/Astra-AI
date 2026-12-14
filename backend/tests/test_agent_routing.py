@@ -120,3 +120,18 @@ def test_dragon_specialists_keep_domain_routing():
     assert route({"message": "Analyze this CSV dataset"}) == "data_analyst"
     assert route({"message": "Draft an email to my professor"}) == "email"
     assert route({"message": "Create a task to submit my assignment"}) == "task"
+
+def test_peer_review_is_constrained_to_original_request_and_handoffs():
+    from app.agents.graph import build_peer_review_prompt
+
+    prompt = build_peer_review_prompt(
+        "Research and summarize the official release",
+        "Draft answer [S1]",
+        "Official handoff [S1] https://example.com",
+        "English",
+    )
+    assert "Do not add facts, sources, calculations" in prompt
+    assert "Original request:" in prompt
+    assert "Specialist handoffs:" in prompt
+    assert "Draft to review:" in prompt
+    assert "https://example.com" in prompt
