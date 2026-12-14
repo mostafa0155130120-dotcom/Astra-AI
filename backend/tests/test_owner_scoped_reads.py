@@ -18,6 +18,10 @@ class RecordingDb:
         self.statements.append(statement)
         return None
 
+    async def execute(self, statement):
+        self.statements.append(statement)
+        return SimpleNamespace(all=lambda: [])
+
 
 def assert_query_is_owner_scoped(statement, user_id):
     compiled = statement.compile()
