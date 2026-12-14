@@ -135,3 +135,54 @@ def test_peer_review_is_constrained_to_original_request_and_handoffs():
     assert "Specialist handoffs:" in prompt
     assert "Draft to review:" in prompt
     assert "https://example.com" in prompt
+
+def test_coordinator_runs_peer_review_after_successful_synthesis(monkeypatch):
+    import asyncio
+    from app.agents import graph
+
+    async def fake_agent_node(state):
+        return {"response": f"{state['agent']} specialist findings"}
+
+    calls = []
+    async def fake_generate_text(prompt):
+        calls.append(prompt)
+        return "Synthesized answer" if len(calls) == 1 else "Peer-reviewed answer"
+
+    monkeypatch.setattr(graph, "agent_node", fake_agent_node)
+    monkeypatch.setattr(graph, "generate_text", fake_generate_text)
+    result = asyncio.run(graph.coordinator_node({
+        "message": "Analyze this CSV dataset and then create tasks from findings"
+    }))
+
+    assert result["workflow_status"] == "completed"
+    assert result["response"] == "Peer-reviewed answer"
+    assert result["quality_checks"]["peer_review"]["status"] == "completed"
+    assert len(calls) == 2
+    assert "Original user request:" in calls[0]
+    assert "Draft to review:" in calls[1]
+
+
+def test_coordinator_keeps_synthesis_when_peer_review_fails(monkeypatch):
+    import asyncio
+    from app.agents import graph
+
+    async def fake_agent_node(state):
+        return {"response": f"{state['agent']} specialist findings"}
+
+    calls = 0
+    async def fake_generate_text(prompt):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "Safe synthesized answer"
+        raise RuntimeError("review provider unavailable")
+
+    monkeypatch.setattr(graph, "agent_node", fake_agent_node)
+    monkeypatch.setattr(graph, "generate_text", fake_generate_text)
+    result = asyncio.run(graph.coordinator_node({
+        "message": "Analyze this CSV dataset and then create tasks from findings"
+    }))
+
+    assert result["response"].startswith("Safe synthesized answer")
+    assert result["quality_checks"]["peer_review"]["status"] == "failed_fallback"
+    assert result["workflow_status"] == "completed"
