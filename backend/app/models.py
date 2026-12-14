@@ -152,3 +152,16 @@ class BrowserContextRecord(Base):
     encrypted_context_id: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(30), default="ready")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class BrowserContextLoginLease(Base):
+    """Encrypted active manual-login session and cooldown for one Browserbase Context."""
+    __tablename__ = "browser_context_login_leases"
+    context_id: Mapped[int] = mapped_column(
+        ForeignKey("browser_contexts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    encrypted_session_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

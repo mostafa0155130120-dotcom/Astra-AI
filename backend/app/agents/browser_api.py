@@ -512,3 +512,8 @@ async def run_browser_actions(
     except (BrowserPolicyError, PermissionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return asdict(receipt)
+
+
+# Keep the manual sign-in endpoints under the authenticated /browser router.
+from app.agents.browser_context_login_api import router as browser_context_login_router
+router.include_router(browser_context_login_router)
