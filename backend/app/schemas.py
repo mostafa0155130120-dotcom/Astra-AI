@@ -44,3 +44,12 @@ class BrowserSessionResponse(BaseModel):
     allowed_domains: list[str]
     can_execute: bool = False
     message: str
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    password: str = Field(min_length=10, max_length=128)
