@@ -1,5 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-:root{color-scheme:dark;--bg:#080b14;--panel:#101625;--line:#202b40;--muted:#94a3b8;--text:#eef3ff;--accent:#8b7cff}
+:root{color-scheme:dark;--bg:#081319;--panel:#101f27;--line:#263d46;--muted:#9bb0b8;--text:#effafa;--accent:#2dd4bf}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#242052 0,transparent 48%),var(--bg);color:var(--text);font-family:'DM Sans',sans-serif}
 button,input{font:inherit}.shell{max-width:1120px;margin:0 auto;padding:28px 22px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:64px}.brand{font:700 22px 'Space Grotesk';letter-spacing:-.8px}.brand span{color:var(--accent)}.status{color:#a5f3c5;font-size:12px;border:1px solid #28543f;border-radius:30px;padding:7px 12px}.hero{text-align:center;margin-bottom:38px}.eyebrow{color:#b6adff;font-size:12px;letter-spacing:2px;text-transform:uppercase}.hero h1{font:700 clamp(36px,7vw,64px)/1.05 'Space Grotesk';letter-spacing:-2px;margin:15px 0}.hero p{color:var(--muted);font-size:16px}.layout{display:grid;grid-template-columns:220px 1fr;gap:18px}.sidebar,.chat{background:rgba(16,22,37,.88);border:1px solid var(--line);border-radius:20px}.sidebar{padding:18px;height:max-content}.side-label{font-size:11px;color:#71809b;letter-spacing:1.5px;margin:4px 0 14px}.agent{padding:10px 9px;border-radius:10px;color:#c4cee0;font-size:13px}.agent.active{background:#29264d;color:#d9d4ff}.chat{min-height:390px;padding:22px;display:flex;flex-direction:column}.chat-head{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:15px}.chat-head strong{font:600 15px 'Space Grotesk'}.chat-head small{color:var(--muted)}.welcome{margin:auto;text-align:center;max-width:430px;padding:45px 10px}.orb{width:58px;height:58px;border-radius:20px;margin:0 auto 20px;background:linear-gradient(135deg,#8b7cff,#46c5df);box-shadow:0 0 50px #8b7cff55}.welcome h2{font:600 22px 'Space Grotesk'}.welcome p{color:var(--muted);font-size:14px;line-height:1.7}.messages{display:flex;flex-direction:column;gap:12px;padding:20px 0;flex:1}.msg{padding:13px 15px;border:1px solid var(--line);border-radius:14px;max-width:85%;white-space:pre-wrap;line-height:1.6;font-size:14px}.msg.user{align-self:flex-end;background:#28254a}.msg.assistant{align-self:flex-start;background:#151e30}.composer{display:flex;gap:10px;border:1px solid #303b56;border-radius:15px;padding:8px;background:#0b1120}.composer input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--text);padding:8px}.composer button{border:0;border-radius:10px;padding:10px 18px;background:linear-gradient(135deg,#8b7cff,#6258d8);color:white;font-weight:700;cursor:pointer}.composer button:disabled{opacity:.5;cursor:wait}.hint{text-align:center;color:#65738c;font-size:11px;margin-top:12px}.error{color:#fca5a5;font-size:13px;margin-top:10px}@media(max-width:700px){.shell{padding:18px 14px}.top{margin-bottom:42px}.layout{grid-template-columns:1fr}.sidebar{display:none}.chat{min-height:440px;padding:14px}}
 
@@ -73,3 +73,60 @@ button,input{font:inherit}.shell{max-width:1120px;margin:0 auto;padding:28px 22p
 .run-document-sources li{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;font-size:11px}
 .run-document-sources li span{overflow-wrap:anywhere}
 .run-document-sources li small{flex-shrink:0;color:var(--muted);font-size:10px;text-align:end}
+
+
+/* Astra workspace refresh — calm graphite, deep teal and clean surfaces */
+:root{color-scheme:dark;--bg:#081319;--panel:#101f27;--line:#263d46;--muted:#9bb0b8;--text:#effafa;--accent:#5eead4;--accent-strong:#19b7a4;--surface:#0d1b22}
+body{background:radial-gradient(ellipse at 50% -24%,rgba(20,120,112,.24),transparent 48%),linear-gradient(180deg,#0a171d 0%,#081319 55%,#071116 100%);color:var(--text)}
+.brand span{color:var(--accent)}
+.status{border-color:#245b55;background:rgba(25,183,164,.08);color:#9af0df}
+.hero .eyebrow{color:#80dccc}
+.hero h1 span{color:var(--accent)!important}
+.hero p{color:#a5b9bf}
+.sidebar,.chat{background:rgba(15,30,38,.94);border-color:#29414b;box-shadow:0 18px 60px rgba(0,0,0,.18)}
+.sidebar{backdrop-filter:blur(18px)}
+.chat{overflow:hidden}
+.chat-head{align-items:center;border-color:#29414b}
+.chat-head strong{font-size:16px;letter-spacing:-.25px}
+.chat-head small{color:#8ea7af}
+.sidebar .agent.active,.conversation-row.active,.conversation-item:hover,.conversation-item.active{background:#123c3c;color:#baf7ed;border-color:#2b6866}
+.agent-note,.conversation-empty{color:#8ea7af}
+.composer{background:#0a171d;border-color:#31515a}
+.composer:focus-within{border-color:#2bbca9;box-shadow:0 0 0 3px rgba(45,212,191,.1)}
+.composer button{background:linear-gradient(135deg,#19b7a4,#087f78);box-shadow:0 6px 18px rgba(25,183,164,.16)}
+.documents-panel,.tool-history{background:#0b1920;border-color:#29414b}
+.upload-control{border-color:#267e76;background:#102c30;color:#aaf4e7}
+.summary-control,.conversation-panel-heading button{border-color:#2b6866;background:#123c3c;color:#baf7ed}
+.conversation-item{color:#c1d1d5}
+.conversation-actions button:hover{background:#174e4b;color:#f0fdfa}
+.conversation-search input,.conversation-rename input{background:#0b1920;border-color:#29414b;color:#effafa}
+.msg.user{background:#123c3c;border-color:#28635d}
+.msg.assistant{background:#13232c;border-color:#29414b}
+.error{color:#fca5a5}
+input,textarea,select{accent-color:#19b7a4}
+button{transition:background .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease}
+button:focus-visible,input:focus-visible{outline:2px solid #5eead4;outline-offset:2px}
+button:disabled{cursor:not-allowed;opacity:.58}
+.auth-panel{display:grid;gap:18px;padding:22px 24px 20px;border-bottom:1px solid #29414b;background:linear-gradient(135deg,rgba(20,55,61,.55),rgba(10,23,29,.35))}
+.auth-intro{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.auth-intro>div{display:grid;gap:6px}
+.auth-kicker{font-size:10px;font-weight:700;letter-spacing:1.8px;color:#71d8c8}
+.auth-intro strong{font:600 21px/1.2 'Space Grotesk',sans-serif;letter-spacing:-.5px;color:#f1fbfa}
+.auth-intro p{margin:0;color:#9bb0b8;font-size:12px;line-height:1.6}
+.auth-secure{flex-shrink:0;border:1px solid #285b55;border-radius:999px;padding:6px 10px;background:rgba(25,183,164,.07);color:#9af0df;font-size:10px}
+.auth-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end}
+.auth-field{display:grid;gap:7px;min-width:0}
+.auth-field>span{font-size:11px;font-weight:600;color:#b5c8cd}
+.auth-field input{width:100%;min-width:0;padding:12px 13px;border:1px solid #304b55;border-radius:10px;background:#0a171d;color:#effafa;font-size:13px;outline:none;transition:border-color .18s,box-shadow .18s}
+.auth-field input::placeholder{color:#66818a}
+.auth-field input:focus{border-color:#25b8a6;box-shadow:0 0 0 3px rgba(45,212,191,.1)}
+.auth-submit{display:flex;align-items:center;justify-content:center;gap:18px;min-height:42px;padding:0 16px;border:0;border-radius:10px;background:linear-gradient(135deg,#19b7a4,#087f78);color:#f2fffd;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 7px 20px rgba(25,183,164,.16);cursor:pointer}
+.auth-submit:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 10px 24px rgba(25,183,164,.23)}
+.auth-submit span{font-size:17px}
+.auth-switch{justify-self:start;padding:2px 0;border:0;background:transparent;color:#82dccc;font-size:11px;cursor:pointer}
+.auth-switch:hover{color:#c4fff3;text-decoration:underline}
+.auth-error,.auth-success,.auth-wait{margin:0;padding:10px 12px;border-radius:9px;font-size:12px;line-height:1.55}
+.auth-error{border:1px solid #7d3940;background:rgba(127,29,29,.16);color:#ffb7bd}
+.auth-success{border:1px solid #28645a;background:rgba(20,120,90,.14);color:#aaf4d8}
+.auth-wait{border:1px solid #34515a;background:rgba(255,255,255,.025);color:#a9c0c5}
+@media(max-width:760px){.auth-fields{grid-template-columns:1fr}.auth-submit{width:100%}.auth-intro{flex-direction:column}.auth-panel{padding:18px 14px}.hero h1{letter-spacing:-1.2px}}
