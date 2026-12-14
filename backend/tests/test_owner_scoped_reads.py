@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from app import main as main_module
 
@@ -67,8 +68,9 @@ async def test_conversation_messages_first_resolves_conversation_for_owner():
     db = RecordingDb()
     owner = SimpleNamespace(id=37)
 
-    with pytest.raises(Exception):
-        await main_module.messages( conversation_id=902, db=db, user=owner)
+    with pytest.raises(HTTPException) as error:
+        await main_module.messages(conversation_id=902, db=db, user=owner)
+    assert error.value.status_code == 404
 
     assert len(db.statements) == 1
     assert_query_is_owner_scoped(db.statements[0], owner.id)
