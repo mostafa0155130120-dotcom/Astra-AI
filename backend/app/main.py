@@ -580,7 +580,7 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
 @app.post("/auth/password/forgot")
 async def request_password_reset(payload: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
     """Send a short-lived, single-use reset link without revealing account existence."""
-    generic = {"message": "If an account exists for that email, password reset instructions will be sent."}
+    generic = {"message": "If an account exists for that email and email delivery is configured, password reset instructions will be sent."}
     if not (settings.smtp_host and settings.smtp_from_email):
         logger.warning("Password reset requested but SMTP is not configured")
         return generic
