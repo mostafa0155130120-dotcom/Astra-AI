@@ -112,14 +112,17 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
         },
         created_at=datetime.now(timezone.utc),
     )
-    db = FakeDb([session, approval])
+    # The third scalar lookup is the saved Browserbase Context lookup.
+    db = FakeDb([session, approval, None])
     captured = {}
 
     class FakeProvider:
         def __init__(self, api_key, project_id):
             captured["configured"] = bool(api_key and project_id)
 
-        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes, cookie_policy):
+        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes, cookie_policy, context_id=None, persist_context=False):
+            captured["context_id"] = context_id
+            captured["persist_context"] = persist_context
             captured["user_id"] = user_id
             captured["approved_indexes"] = approved_action_indexes
             captured["cookie_policy"] = cookie_policy
@@ -158,6 +161,8 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
     assert captured["approved_indexes"] == {0}
     assert captured["user_id"] == "5"
     assert captured["cookie_policy"] == "reject_optional"
+    assert captured["context_id"] is None
+    assert captured["persist_context"] is False
 
 @pytest.mark.asyncio
 async def test_browser_approval_can_be_rejected_without_running_provider():
@@ -288,3 +293,91 @@ async def test_browser_context_decrypt_failure_fails_closed(monkeypatch):
     with pytest.raises(HTTPException) as error:
         browser_api._decrypt_context_id(record)
     assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_browser_run_reuses_owner_context_read_only_and_releases_lock(monkeypatch):
+    monkeypatch.setattr(browser_api, "_require_provider", lambda: None)
+    session = SimpleNamespace(
+        id=23, status="ready", allowed_domains=["example.com"], user_id=5
+    )
+    context_record = SimpleNamespace(
+        id=77, user_id=5, hostname="example.com", encrypted_context_id="encrypted",
+        status="ready",
+    )
+    db = FakeDb([session, context_record])
+    monkeypatch.setattr(browser_api, "_decrypt_context_id", lambda record: "remote-context-77")
+    captured = {}
+
+    class FakeProvider:
+        def __init__(self, api_key, project_id):
+            pass
+
+        async def run_actions(
+            self, user_id, allowed_domains, actions, *, approved_action_indexes,
+            cookie_policy, context_id=None, persist_context=False,
+        ):
+            captured["context_id"] = context_id
+            captured["persist_context"] = persist_context
+            captured["status_during_run"] = context_record.status
+            return BrowserbaseRunReceipt(
+                provider="browserbase",
+                provider_session_id="remote-session",
+                status="completed",
+                actions=(),
+                note="test receipt",
+            )
+
+    monkeypatch.setattr(browser_api, "BrowserbaseProvider", FakeProvider)
+    payload = browser_api.BrowserRunRequest(
+        session_id=23,
+        actions=[browser_api.BrowserActionPayload(kind="snapshot")],
+    )
+
+    result = await browser_api.run_browser_actions(payload, db, SimpleNamespace(id=5))
+
+    assert result["status"] == "completed"
+    assert captured == {
+        "context_id": "remote-context-77",
+        "persist_context": False,
+        "status_during_run": "in_use",
+    }
+    assert context_record.status == "ready"
+    assert db.commits == 3
+
+
+@pytest.mark.asyncio
+async def test_browser_run_retains_context_recovery_lock_after_provider_failure(monkeypatch):
+    monkeypatch.setattr(browser_api, "_require_provider", lambda: None)
+    session = SimpleNamespace(
+        id=23, status="ready", allowed_domains=["example.com"], user_id=5
+    )
+    context_record = SimpleNamespace(
+        id=78, user_id=5, hostname="example.com", encrypted_context_id="encrypted",
+        status="ready",
+    )
+    db = FakeDb([session, context_record])
+    monkeypatch.setattr(browser_api, "_decrypt_context_id", lambda record: "remote-context-78")
+
+    class FailingProvider:
+        def __init__(self, api_key, project_id):
+            pass
+
+        async def run_actions(
+            self, user_id, allowed_domains, actions, *, approved_action_indexes,
+            cookie_policy, context_id=None, persist_context=False,
+        ):
+            raise browser_api.BrowserProviderError("remote execution outcome is ambiguous")
+
+    monkeypatch.setattr(browser_api, "BrowserbaseProvider", FailingProvider)
+    payload = browser_api.BrowserRunRequest(
+        session_id=23,
+        actions=[browser_api.BrowserActionPayload(kind="snapshot")],
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await browser_api.run_browser_actions(payload, db, SimpleNamespace(id=5))
+
+    assert error.value.status_code == 502
+    assert context_record.status == "execution_recovery_required"
+    assert db.commits == 3
