@@ -223,8 +223,8 @@ class BrowserbaseProvider:
         return session
 
     async def _release_remote_session(self, session_id: str) -> None:
-        # Browser.close normally ends the CDP session. This API fallback handles
-        # failures that happen before the websocket connection is established.
+        # Explicit provider-side release is required even after the local CDP
+        # connection closes; local disconnect alone does not prove termination.
         try:
             async with self._http_client_factory(timeout=10.0) as client:
                 response = await client.post(
