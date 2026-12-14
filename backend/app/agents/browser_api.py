@@ -499,6 +499,37 @@ async def run_browser_actions(
         settings.browserbase_api_key,
         settings.browserbase_project_id,
     )
+
+    # Reuse a saved Context only when this authenticated owner has one for
+    # the exact single approved hostname. Context IDs never leave this layer.
+    normalized_hosts = {
+        str(host).strip().lower().rstrip(".")
+        for host in (session.allowed_domains or [])
+    }
+    context_record = None
+    if len(normalized_hosts) == 1:
+        hostname = next(iter(normalized_hosts))
+        context_record = await db.scalar(
+            select(BrowserContextRecord)
+            .where(
+                BrowserContextRecord.user_id == user.id,
+                BrowserContextRecord.hostname == hostname,
+            )
+            .with_for_update()
+        )
+
+    remote_context_id = None
+    if context_record is not None:
+        if context_record.status != "ready":
+            raise HTTPException(
+                status_code=409,
+                detail="The saved sign-in Context is not ready. Finish sign-in or wait for sync before retrying.",
+            )
+        remote_context_id = _decrypt_context_id(context_record)
+        context_record.status = "in_use"
+        await db.commit()
+
+    run_succeeded = False
     try:
         receipt = await provider.run_actions(
             str(user.id),
@@ -506,12 +537,26 @@ async def run_browser_actions(
             actions,
             approved_action_indexes=approved_indexes,
             cookie_policy=payload.cookie_policy,
+            context_id=remote_context_id,
+            persist_context=False,
         )
+        run_succeeded = True
+        return asdict(receipt)
     except BrowserProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except (BrowserPolicyError, PermissionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return asdict(receipt)
+    finally:
+        if context_record is not None:
+            # Read-only Context use must never overwrite saved auth state.
+            # On ambiguous provider failure, retain the lock for conservative
+            # recovery rather than risk concurrent access to a live session.
+            if run_succeeded:
+                context_record.status = "ready"
+                await db.commit()
+            else:
+                context_record.status = "execution_recovery_required"
+                await db.commit()
 
 
 # Keep the manual sign-in endpoints under the authenticated /browser router.
