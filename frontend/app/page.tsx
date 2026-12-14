@@ -838,8 +838,18 @@ export default function Home() {
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#5eead4"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
       <aside className="sidebar">
-        <div className="side-label">ASTRA AI TEAM</div>
-        <div className="agent-note">Your request is automatically routed to the right specialists. They collaborate when the task needs more than one skill — no manual selection required.</div>
+        <div className="side-label">🐉 ASTRA DRAGON COUNCIL</div>
+        <div className="agent-note">Eight specialist dragons work behind the scenes. Astra selects the right expert, checks the work, and coordinates handoffs when needed.</div>
+        <div className="dragon-roster" aria-label="Astra specialist agents">
+          <div className="dragon-card"><span>🐲</span><div><strong>Nyx · Research</strong><small>Evidence, sources & fact-checking</small></div></div>
+          <div className="dragon-card"><span>🔥</span><div><strong>Pyra · Coding</strong><small>Debugging, architecture & tests</small></div></div>
+          <div className="dragon-card"><span>📚</span><div><strong>Quill · Knowledge</strong><small>Documents, retrieval & citations</small></div></div>
+          <div className="dragon-card"><span>⚡</span><div><strong>Volt · Tasks</strong><small>Plans, priorities & follow-through</small></div></div>
+          <div className="dragon-card"><span>🧠</span><div><strong>Echo · Memory</strong><small>Workspace context & recall</small></div></div>
+          <div className="dragon-card"><span>✉️</span><div><strong>Ember · Email</strong><small>Clear writing & safe sending</small></div></div>
+          <div className="dragon-card"><span>📊</span><div><strong>Atlas · Data</strong><small>Analysis, patterns & insights</small></div></div>
+          <div className="dragon-card"><span>🪽</span><div><strong>Zephyr · Browser</strong><small>Web navigation with approvals</small></div></div>
+        </div>
         <div className="conversation-panel">
           <div className="conversation-panel-heading"><span>YOUR CHATS</span><button type="button" onClick={startNewConversation} disabled={busy || loadingConversationId !== null}>＋ New</button></div>
           <form className="conversation-search" onSubmit={e=>{e.preventDefault();if(token)void refreshConversations(token,conversationSearch);}}>
@@ -869,39 +879,8 @@ export default function Home() {
         </div>
       </aside>
       <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
-        <form className="auth-panel" onSubmit={authenticate}>
-          <div className="auth-intro">
-            <div>
-              <span className="auth-kicker">{authMode === "register" ? "START WITH ASTRA" : "GOOD TO SEE YOU AGAIN"}</span>
-              <strong>{authMode === "register" ? "Create your account" : "Sign in to Astra"}</strong>
-              <p>{authMode === "register" ? "Keep your conversations, files, and workspace connected to you." : "Continue where you left off. Your workspace is waiting."}</p>
-            </div>
-            <span className="auth-secure">● Secure session</span>
-          </div>
-          <div className="auth-fields">
-            <label className="auth-field">
-              <span>Email address</span>
-              <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" aria-label="Email" required />
-            </label>
-            <label className="auth-field">
-              <span>Password</span>
-              <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "register" ? "At least 10 characters" : "Your password"} autoComplete={authMode === "register" ? "new-password" : "current-password"} aria-label="Password" required minLength={authMode === "register" ? 10 : 1} maxLength={128} />
-            </label>
-            <button className="auth-submit" type="submit" disabled={busy}>
-              {busy ? "Please wait…" : authMode === "register" ? "Create account" : "Sign in"}
-              <span aria-hidden="true">→</span>
-            </button>
-            <button className="auth-switch" type="button" onClick={()=>{setAuthMode(mode=>mode==="register"?"login":"register");setError("");setAuthNotice("");}}>
-              {authMode === "register" ? "Already have an account? Sign in" : "New to Astra? Create an account"}
-            </button>
-            {authMode === "login" && <button className="auth-switch" type="button" onClick={requestPasswordReset} disabled={busy}>Forgot password?</button>}
-            {resetNotice && <p className="auth-success" role="status">{resetNotice}</p>}
-          </div>
-          {error && <p className="auth-error" role="alert">{error}</p>}
-          {authNotice && <p className="auth-success" role="status">{authNotice}</p>}
-          {!token && <p className="auth-wait" role="status">The guest workspace is unavailable, but you can still create an account or sign in. Astra will connect your workspace after authentication.</p>}
-        </form>
-        {!token ? <div className="welcome"><div className="orb"/><h2>Your workspace is waiting</h2><p>Create an account or sign in above to connect securely to Astra.</p></div> : <>
+        <div className="guest-mode-banner">🐉 Guest preview · No account or sign-in required</div>
+        {false ? <div className="welcome"><div className="orb"/><h2>Your workspace is waiting</h2><p>Guest preview is connecting.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
             <div><strong>Browser access · Cloud setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Allow only the website hostnames Astra may reach in an isolated cloud browser.</div></div>
