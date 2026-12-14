@@ -389,10 +389,8 @@ export default function Home() {
 
   async function authenticate(e: FormEvent) {
     e.preventDefault();
-    if (!token) {
-      setError("Astra is still preparing your secure session. Please wait a moment and try again.");
-      return;
-    }
+    // Account creation and sign-in must not depend on a guest session.
+    // The guest bootstrap is best-effort; auth endpoints can establish the real session directly.
     setError("");
     setAuthNotice("");
     setBusy(true);
@@ -823,7 +821,7 @@ export default function Home() {
   const latestAssistantMessage = [...messages].reverse().find(message=>message.role==="assistant");
 
   return <main className="shell">
-    <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
+    <header className="top"><button type="button" className="brand" aria-label="Back to top" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})}>✦ ASTRA<span>.AI</span></button><div className="status">● SYSTEM ONLINE</div></header>
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#5eead4"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
       <aside className="sidebar">
@@ -876,8 +874,8 @@ export default function Home() {
               <span>Password</span>
               <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "register" ? "At least 10 characters" : "Your password"} autoComplete={authMode === "register" ? "new-password" : "current-password"} aria-label="Password" required minLength={authMode === "register" ? 10 : 1} maxLength={128} />
             </label>
-            <button className="auth-submit" type="submit" disabled={busy || !token}>
-              {busy ? "Please wait…" : !token ? "Preparing Astra…" : authMode === "register" ? "Create account" : "Sign in"}
+            <button className="auth-submit" type="submit" disabled={busy}>
+              {busy ? "Please wait…" : authMode === "register" ? "Create account" : "Sign in"}
               <span aria-hidden="true">→</span>
             </button>
             <button className="auth-switch" type="button" onClick={()=>{setAuthMode(mode=>mode==="register"?"login":"register");setError("");setAuthNotice("");}}>
@@ -886,9 +884,9 @@ export default function Home() {
           </div>
           {error && <p className="auth-error" role="alert">{error}</p>}
           {authNotice && <p className="auth-success" role="status">{authNotice}</p>}
-          {!token && <p className="auth-wait" role="status">Connecting securely to Astra. Account actions will be available as soon as the workspace is ready.</p>}
+          {!token && <p className="auth-wait" role="status">The guest workspace is unavailable, but you can still create an account or sign in. Astra will connect your workspace after authentication.</p>}
         </form>
-        {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
+        {!token ? <div className="welcome"><div className="orb"/><h2>Your workspace is waiting</h2><p>Create an account or sign in above to connect securely to Astra.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
             <div><strong>Browser access · Cloud setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Allow only the website hostnames Astra may reach in an isolated cloud browser.</div></div>
