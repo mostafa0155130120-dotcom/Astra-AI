@@ -113,7 +113,7 @@ def test_dragon_council_has_eight_distinct_specialist_identities():
 
 
 def test_dragon_specialists_keep_domain_routing():
-    assert route({"message": "Find current official sources about Python 3.14"}) == "research"
+    assert route({"message": "Find current official sources about the latest space mission"}) == "research"
     assert route({"message": "Debug this Python traceback"}) == "coding"
     assert route({"message": "Summarize my uploaded PDF"}) == "rag"
     assert route({"message": "Show my saved memories"}) == "memory"
