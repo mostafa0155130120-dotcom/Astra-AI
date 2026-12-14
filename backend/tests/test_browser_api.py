@@ -161,6 +161,8 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
     assert captured["approved_indexes"] == {0}
     assert captured["user_id"] == "5"
     assert captured["cookie_policy"] == "reject_optional"
+    assert captured["context_id"] is None
+    assert captured["persist_context"] is False
 
 @pytest.mark.asyncio
 async def test_browser_approval_can_be_rejected_without_running_provider():
