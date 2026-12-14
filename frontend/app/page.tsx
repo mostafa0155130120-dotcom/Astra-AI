@@ -45,6 +45,7 @@ export default function Home() {
   const [password,setPassword] = useState("");
   const [authMode,setAuthMode] = useState<"login"|"register">("register");
   const [authNotice,setAuthNotice] = useState("");
+  const [resetNotice,setResetNotice] = useState("");
   const [messages,setMessages] = useState<Message[]>([]);
   const [input,setInput] = useState("");
   const [busy,setBusy] = useState(false);
@@ -387,6 +388,18 @@ export default function Home() {
     } finally { setBrowserBusy(false); }
   }
 
+  async function requestPasswordReset() {
+    setError(""); setAuthNotice(""); setResetNotice("");
+    if (!email.trim()) { setError("Enter your email address first."); return; }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/auth/password/forgot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not request a password reset.");
+      setResetNotice(data.message || "If an account exists for that email, reset instructions will be sent.");
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not request a password reset."); }
+    finally { setBusy(false); }
+  }
   async function authenticate(e: FormEvent) {
     e.preventDefault();
     // Account creation and sign-in must not depend on a guest session.
@@ -881,6 +894,8 @@ export default function Home() {
             <button className="auth-switch" type="button" onClick={()=>{setAuthMode(mode=>mode==="register"?"login":"register");setError("");setAuthNotice("");}}>
               {authMode === "register" ? "Already have an account? Sign in" : "New to Astra? Create an account"}
             </button>
+            {authMode === "login" && <button className="auth-switch" type="button" onClick={requestPasswordReset} disabled={busy}>Forgot password?</button>}
+            {resetNotice && <p className="auth-success" role="status">{resetNotice}</p>}
           </div>
           {error && <p className="auth-error" role="alert">{error}</p>}
           {authNotice && <p className="auth-success" role="status">{authNotice}</p>}
