@@ -120,7 +120,7 @@ _AGENT_KEYWORDS = {
     "email": ["email", "emails", "gmail", "inbox", "check my mail", "check inbox", "read my emails", "send mail", "draft mail", "ميل", "الميل", "شيك على الميل", "اتشيك", "ايميل", "إيميل", "ايميلات", "إيميلات", "ايملات", "ايميلاتي", "إيميلاتي", "بريد", "رسالة رسمية"],
     "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data analysis", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
     "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
-    "memory": ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
+    "memory": ["remember", "memory", "memories", "saved memories", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
     "task": ["task", "tasks", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
 }
 
