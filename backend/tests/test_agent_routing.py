@@ -95,3 +95,28 @@ def test_interactive_website_action_routes_to_browser():
 
 def test_browser_url_request_routes_to_browser():
     assert route({"message":"Open https://example.com and click the Continue button"}) == "browser"
+
+
+def test_dragon_council_has_eight_distinct_specialist_identities():
+    from app.agents.graph import AGENTS, AGENT_DRAGON_NAMES
+
+    assert set(AGENT_DRAGON_NAMES) == set(AGENTS)
+    assert len(set(AGENT_DRAGON_NAMES.values())) == 8
+    assert AGENT_DRAGON_NAMES["research"] == "Nyx"
+    assert AGENT_DRAGON_NAMES["coding"] == "Pyra"
+    assert AGENT_DRAGON_NAMES["rag"] == "Quill"
+    assert AGENT_DRAGON_NAMES["task"] == "Volt"
+    assert AGENT_DRAGON_NAMES["memory"] == "Echo"
+    assert AGENT_DRAGON_NAMES["email"] == "Ember"
+    assert AGENT_DRAGON_NAMES["data_analyst"] == "Atlas"
+    assert AGENT_DRAGON_NAMES["browser"] == "Zephyr"
+
+
+def test_dragon_specialists_keep_domain_routing():
+    assert route({"message": "Find current official sources about Python 3.14"}) == "research"
+    assert route({"message": "Debug this Python traceback"}) == "coding"
+    assert route({"message": "Summarize my uploaded PDF"}) == "rag"
+    assert route({"message": "Show my saved memories"}) == "memory"
+    assert route({"message": "Analyze this CSV dataset"}) == "data_analyst"
+    assert route({"message": "Draft an email to my professor"}) == "email"
+    assert route({"message": "Create a task to submit my assignment"}) == "task"
