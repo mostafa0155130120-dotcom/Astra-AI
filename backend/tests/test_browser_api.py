@@ -119,7 +119,9 @@ async def test_browser_run_consumes_exact_approval_before_provider_dispatch(monk
         def __init__(self, api_key, project_id):
             captured["configured"] = bool(api_key and project_id)
 
-        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes, cookie_policy):
+        async def run_actions(self, user_id, allowed_domains, actions, *, approved_action_indexes, cookie_policy, context_id=None, persist_context=False):
+            captured["context_id"] = context_id
+            captured["persist_context"] = persist_context
             captured["user_id"] = user_id
             captured["approved_indexes"] = approved_action_indexes
             captured["cookie_policy"] = cookie_policy
