@@ -44,6 +44,8 @@ export default function Home() {
   const [email,setEmail] = useState("");
   const [password,setPassword] = useState("");
   const [authMode,setAuthMode] = useState<"login"|"register">("register");
+  const [authNotice,setAuthNotice] = useState("");
+  const [resetNotice,setResetNotice] = useState("");
   const [messages,setMessages] = useState<Message[]>([]);
   const [input,setInput] = useState("");
   const [busy,setBusy] = useState(false);
@@ -386,20 +388,70 @@ export default function Home() {
     } finally { setBrowserBusy(false); }
   }
 
-  async function authenticate(e: FormEvent) {
-    e.preventDefault(); setError(""); setBusy(true);
+  async function requestPasswordReset() {
+    setError(""); setAuthNotice(""); setResetNotice("");
+    if (!email.trim()) { setError("Enter your email address first."); return; }
+    setBusy(true);
     try {
-      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
-      const res = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
-      const data = await readApiResponse(res);
-      if(!res.ok) throw new Error(data.detail || (authMode === "register" ? "Could not create account" : "Invalid email or password"));
+      const res = await fetch("/api/auth/password/forgot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not request a password reset.");
+      setResetNotice(data.message || "If an account exists for that email, reset instructions will be sent.");
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not request a password reset."); }
+    finally { setBusy(false); }
+  }
+  async function authenticate(e: FormEvent) {
+    e.preventDefault();
+    // Account creation and sign-in must not depend on a guest session.
+    // The guest bootstrap is best-effort; auth endpoints can establish the real session directly.
+    setError("");
+    setAuthNotice("");
+    setBusy(true);
+    try {
+      const mode = authMode;
+      const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = await readApiResponse<{ access_token?: string; detail?: unknown }>(res);
+      if (!res.ok) {
+        const detail = typeof data.detail === "string"
+          ? data.detail
+          : Array.isArray(data.detail)
+            ? data.detail.map((item: any) => item?.msg || "Invalid input").join(" · ")
+            : mode === "register" ? "Could not create account" : "Invalid email or password";
+        throw new Error(detail);
+      }
+      if (!data.access_token) throw new Error("The server did not return a sign-in token. Please try again.");
+
+      const verified = await fetch("/api/auth/me", {
+        headers: { Authorization: "Bearer " + data.access_token },
+        cache: "no-store",
+      });
+      const account = await readApiResponse<{ id?: number; email?: string; detail?: string }>(verified);
+      if (!verified.ok || !account.id) {
+        throw new Error(account.detail || "Your account was created, but Astra could not verify the new session. Please sign in.");
+      }
+
       sessionStorage.setItem("astra_guest_token", data.access_token);
       setToken(data.access_token);
-      await refreshWorkspace(data.access_token);
-      await refreshConversations(data.access_token);
+      setEmail(account.email || email.trim());
+      setPassword("");
+      setAuthNotice(mode === "register"
+        ? "Your account is ready. Your Astra workspace is now connected to this account."
+        : "Welcome back. You are signed in and your workspace is ready.");
+      await Promise.all([
+        refreshWorkspace(data.access_token),
+        refreshConversations(data.access_token, ""),
+      ]);
       await restoreActiveConversation(data.access_token);
-    } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
-    finally { setBusy(false); }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Authentication failed. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
 
@@ -782,12 +834,22 @@ export default function Home() {
   const latestAssistantMessage = [...messages].reverse().find(message=>message.role==="assistant");
 
   return <main className="shell">
-    <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
-    <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
+    <header className="top"><button type="button" className="brand" aria-label="Back to top" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})}>✦ ASTRA<span>.AI</span></button><div className="status">● SYSTEM ONLINE</div></header>
+    <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#5eead4"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
       <aside className="sidebar">
-        <div className="side-label">ASTRA AI TEAM</div>
-        <div className="agent-note">Your request is automatically routed to the right specialists. They collaborate when the task needs more than one skill — no manual selection required.</div>
+        <div className="side-label">🐉 ASTRA DRAGON COUNCIL</div>
+        <div className="agent-note">Eight specialist dragons work behind the scenes. Astra selects the right expert, checks the work, and coordinates handoffs when needed.</div>
+        <div className="dragon-roster" aria-label="Astra specialist agents">
+          <div className="dragon-card"><span>🐲</span><div><strong>Nyx · Research</strong><small>Evidence, sources & fact-checking</small></div></div>
+          <div className="dragon-card"><span>🔥</span><div><strong>Pyra · Coding</strong><small>Debugging, architecture & tests</small></div></div>
+          <div className="dragon-card"><span>📚</span><div><strong>Quill · Knowledge</strong><small>Documents, retrieval & citations</small></div></div>
+          <div className="dragon-card"><span>⚡</span><div><strong>Volt · Tasks</strong><small>Plans, priorities & follow-through</small></div></div>
+          <div className="dragon-card"><span>🧠</span><div><strong>Echo · Memory</strong><small>Workspace context & recall</small></div></div>
+          <div className="dragon-card"><span>✉️</span><div><strong>Ember · Email</strong><small>Clear writing & safe sending</small></div></div>
+          <div className="dragon-card"><span>📊</span><div><strong>Atlas · Data</strong><small>Analysis, patterns & insights</small></div></div>
+          <div className="dragon-card"><span>🪽</span><div><strong>Zephyr · Browser</strong><small>Web navigation with approvals</small></div></div>
+        </div>
         <div className="conversation-panel">
           <div className="conversation-panel-heading"><span>YOUR CHATS</span><button type="button" onClick={startNewConversation} disabled={busy || loadingConversationId !== null}>＋ New</button></div>
           <form className="conversation-search" onSubmit={e=>{e.preventDefault();if(token)void refreshConversations(token,conversationSearch);}}>
@@ -817,21 +879,16 @@ export default function Home() {
         </div>
       </aside>
       <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
-        <form onSubmit={authenticate} style={{display:"flex",gap:8,flexWrap:"wrap",padding:"10px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
-          <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" aria-label="Email" required style={{minWidth:150,flex:"1 1 150px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
-          <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (10+ characters to register)" aria-label="Password" required minLength={authMode==="register"?10:1} style={{minWidth:180,flex:"2 1 180px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
-          <button type="submit" disabled={busy} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white",fontWeight:600}}>{authMode==="register"?"Create account":"Sign in"}</button>
-          <button type="button" onClick={()=>setAuthMode(mode=>mode==="register"?"login":"register")} style={{padding:"9px 12px",borderRadius:8,border:"1px solid #343148",background:"transparent",color:"#c9c5df"}}>{authMode==="register"?"I have an account":"Create account"}</button>
-        </form>
-        {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
+        <div className="guest-mode-banner">🐉 Guest preview · No account or sign-in required</div>
+        {false ? <div className="welcome"><div className="orb"/><h2>Your workspace is waiting</h2><p>Guest preview is connecting.</p></div> : <>
         <section style={{margin:"12px 16px",padding:14,borderRadius:12,border:"1px solid rgba(255,255,255,.1)",background:"rgba(255,255,255,.035)"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
             <div><strong>Browser access · Cloud setup</strong><div style={{fontSize:12,color:"#aaa6c2",marginTop:4}}>Allow only the website hostnames Astra may reach in an isolated cloud browser.</div></div>
             <span style={{fontSize:11,padding:"4px 8px",borderRadius:20,border:"1px solid #8a6b3d",color:"#e6c58e"}}>{browserSessions.some(s=>s.can_execute && s.status!=="closed") ? "Cloud provider ready" : "Provider not configured"}</span>
           </div>
           <form onSubmit={saveBrowserSession} style={{display:"flex",gap:8,marginTop:12}}>
-            <input value={browserDomains} onChange={e=>setBrowserDomains(e.target.value)} aria-label="Approved website hostnames" placeholder="example.com, docs.example.com" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <button type="submit" disabled={browserBusy || !browserDomains.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Saving...":"Save list"}</button>
+            <input value={browserDomains} onChange={e=>setBrowserDomains(e.target.value)} aria-label="Approved website hostnames" placeholder="example.com, docs.example.com" style={{flex:1,minWidth:0,padding:9,borderRadius:8,border:"1px solid #29404b",background:"#0d1820",color:"white"}} />
+            <button type="submit" disabled={browserBusy || !browserDomains.trim()} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#19b7a4",color:"white"}}>{browserBusy?"Saving...":"Save list"}</button>
           </form>
           <p style={{fontSize:11,color:"#aaa6c2",margin:"8px 0 0"}}>Browserbase is disabled until its server-side credentials and feature flag are configured. Runs are temporary; cookies and login state are not saved between runs. Astra never reads local Chrome cookies or profiles.</p>
           {browserSessions.map(session=><div key={session.session_id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"8px 0",borderTop:"1px solid rgba(255,255,255,.07)",marginTop:8}}>
@@ -842,13 +899,13 @@ export default function Home() {
           <div style={{borderTop:"1px solid rgba(255,255,255,.08)",marginTop:12,paddingTop:12}}>
             <strong style={{fontSize:13}}>Manual browser run builder</strong>
             <p style={{fontSize:11,color:"#aaa6c2",margin:"5px 0 10px"}}>Build one temporary sequence, or ask for an interactive browser task in the main chat while this configuration is selected. Astra will prepare a plan only; every click, form fill, selection, or key press needs your approval.</p>
-            <select aria-label="Browser configuration" value={browserSelectedSessionId} onChange={e=>{setBrowserSelectedSessionId(e.target.value?Number(e.target.value):"");setBrowserApprovals({});setBrowserRunResult(null);}} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",marginBottom:10}}>
+            <select aria-label="Browser configuration" value={browserSelectedSessionId} onChange={e=>{setBrowserSelectedSessionId(e.target.value?Number(e.target.value):"");setBrowserApprovals({});setBrowserRunResult(null);}} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #29404b",background:"#0d1820",color:"white",marginBottom:10}}>
               <option value="">Choose an approved website list</option>
               {browserSessions.filter(s=>s.status!=="closed").map(s=><option key={s.session_id} value={s.session_id}>#{s.session_id} · {s.allowed_domains.join(", ")} {s.can_execute?"(ready)":"(not configured)"}</option>)}
             </select>
             <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:6,marginBottom:10}}>
               <label htmlFor="browser-cookie-policy" style={{fontSize:12,color:"#ddd"}}>Cookie consent policy</label>
-              <select id="browser-cookie-policy" value={browserCookiePolicy} onChange={e=>setBrowserCookiePolicy(e.target.value as BrowserCookiePolicy)} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}}>
+              <select id="browser-cookie-policy" value={browserCookiePolicy} onChange={e=>setBrowserCookiePolicy(e.target.value as BrowserCookiePolicy)} style={{width:"100%",padding:9,borderRadius:8,border:"1px solid #29404b",background:"#0d1820",color:"white"}}>
                 <option value="reject_optional">Reject optional cookies (recommended)</option>
                 <option value="ask">Ask me — never click automatically</option>
                 <option value="accept_all">Accept all cookies (my explicit choice)</option>
@@ -857,22 +914,22 @@ export default function Home() {
             </div>
             <div style={{padding:10,borderRadius:8,border:"1px solid rgba(129,117,232,.3)",background:"rgba(129,117,232,.07)",marginBottom:10}}>
               <label htmlFor="browser-task-instruction" style={{fontSize:12,color:"#e5e0ff"}}>Tell Astra what to do</label>
-              <textarea id="browser-task-instruction" value={browserPlanInstruction} onChange={e=>setBrowserPlanInstruction(e.target.value)} placeholder="Example: Open example.com and summarize the main sections." rows={2} maxLength={3000} style={{width:"100%",boxSizing:"border-box",marginTop:6,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white",resize:"vertical"}} />
-              <button type="button" onClick={()=>void planBrowserTask()} disabled={browserBusy || !browserSelectedSessionId || !browserPlanInstruction.trim() || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute} style={{marginTop:7,padding:"8px 11px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Planning...":"Ask Astra to build the plan"}</button>
+              <textarea id="browser-task-instruction" value={browserPlanInstruction} onChange={e=>setBrowserPlanInstruction(e.target.value)} placeholder="Example: Open example.com and summarize the main sections." rows={2} maxLength={3000} style={{width:"100%",boxSizing:"border-box",marginTop:6,padding:9,borderRadius:8,border:"1px solid #29404b",background:"#0d1820",color:"white",resize:"vertical"}} />
+              <button type="button" onClick={()=>void planBrowserTask()} disabled={browserBusy || !browserSelectedSessionId || !browserPlanInstruction.trim() || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute} style={{marginTop:7,padding:"8px 11px",borderRadius:8,border:0,background:"#19b7a4",color:"white"}}>{browserBusy?"Planning...":"Ask Astra to build the plan"}</button>
               <p style={{fontSize:10,color:"#aaa6c2",margin:"6px 0 0"}}>Astra proposes steps only. It does not execute them; every click, form entry, selection, or key press still needs your approval.</p>
             </div>
             <div style={{display:"grid",gap:8}}>
-              {browserPlan.map((action,index)=><div key={index} style={{padding:10,borderRadius:8,border:"1px solid #343148",background:"#171625"}}>
+              {browserPlan.map((action,index)=><div key={index} style={{padding:10,borderRadius:8,border:"1px solid #29404b",background:"#0d1820"}}>
                 <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
                   <span style={{fontSize:11,color:"#aaa6c2"}}>Step {index+1}</span>
-                  <select aria-label={"Action for step "+(index+1)} value={action.kind} onChange={e=>updateBrowserPlan(index,{kind:e.target.value as BrowserActionKind})} style={{flex:1,padding:7,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white"}}>
+                  <select aria-label={"Action for step "+(index+1)} value={action.kind} onChange={e=>updateBrowserPlan(index,{kind:e.target.value as BrowserActionKind})} style={{flex:1,padding:7,borderRadius:7,border:"1px solid #29404b",background:"#242238",color:"white"}}>
                     {(["navigate","snapshot","scroll","click","fill","select_option","press"] as BrowserActionKind[]).map(kind=><option key={kind} value={kind}>{kind}</option>)}
                   </select>
                   <button type="button" onClick={()=>{setBrowserPlan(items=>items.filter((_,i)=>i!==index));setBrowserApprovals({});setBrowserRunResult(null);}} disabled={browserPlan.length===1} style={{padding:"6px 8px",borderRadius:7,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>Remove</button>
                 </div>
-                {action.kind==="navigate" && <input aria-label={"URL for step "+(index+1)} value={action.url||""} onChange={e=>updateBrowserPlan(index,{...action,url:e.target.value})} placeholder="https://example.com" style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white"}} />}
-                {["click","fill","select_option","press"].includes(action.kind) && <input aria-label={"CSS selector for step "+(index+1)} value={action.selector||""} onChange={e=>updateBrowserPlan(index,{...action,selector:e.target.value})} placeholder="CSS selector, e.g. input[name=email]" style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white",marginBottom:action.kind==="click"?0:7}} />}
-                {["fill","select_option","press"].includes(action.kind) && <input aria-label={"Value for step "+(index+1)} type={action.kind==="fill" && action.selector?.toLowerCase().includes("password")?"password":"text"} value={action.value||""} onChange={e=>updateBrowserPlan(index,{...action,value:e.target.value})} placeholder={action.kind==="press"?"Key, e.g. Enter":"Value"} style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #343148",background:"#242238",color:"white"}} />}
+                {action.kind==="navigate" && <input aria-label={"URL for step "+(index+1)} value={action.url||""} onChange={e=>updateBrowserPlan(index,{...action,url:e.target.value})} placeholder="https://example.com" style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #29404b",background:"#242238",color:"white"}} />}
+                {["click","fill","select_option","press"].includes(action.kind) && <input aria-label={"CSS selector for step "+(index+1)} value={action.selector||""} onChange={e=>updateBrowserPlan(index,{...action,selector:e.target.value})} placeholder="CSS selector, e.g. input[name=email]" style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #29404b",background:"#242238",color:"white",marginBottom:action.kind==="click"?0:7}} />}
+                {["fill","select_option","press"].includes(action.kind) && <input aria-label={"Value for step "+(index+1)} type={action.kind==="fill" && action.selector?.toLowerCase().includes("password")?"password":"text"} value={action.value||""} onChange={e=>updateBrowserPlan(index,{...action,value:e.target.value})} placeholder={action.kind==="press"?"Key, e.g. Enter":"Value"} style={{width:"100%",padding:8,borderRadius:7,border:"1px solid #29404b",background:"#242238",color:"white"}} />}
                 {browserApprovals[index] && <div style={{marginTop:8,padding:8,borderRadius:7,background:"rgba(129,117,232,.1)",border:"1px solid rgba(129,117,232,.3)"}}>
                   <div style={{fontSize:11,color:"#d8d2ff"}}>Approval: {browserApprovals[index].status} · {action.kind} {action.selector||action.url||""}</div>
                   {action.value!==undefined && <div style={{fontSize:11,color:"#aaa6c2",overflowWrap:"anywhere",marginTop:3}}>Exact value: {action.value}</div>}
@@ -885,7 +942,7 @@ export default function Home() {
             </div>
             <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
               <button type="button" onClick={addBrowserPlanStep} disabled={browserBusy || browserPlan.length>=20} style={{padding:"8px 11px",borderRadius:8,border:"1px solid #514b68",background:"transparent",color:"#ddd"}}>＋ Add step</button>
-              <button type="button" onClick={()=>void prepareBrowserApprovals()} disabled={browserBusy || !browserSelectedSessionId || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute} style={{padding:"8px 11px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{browserBusy?"Working...":"Review & prepare approvals"}</button>
+              <button type="button" onClick={()=>void prepareBrowserApprovals()} disabled={browserBusy || !browserSelectedSessionId || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute} style={{padding:"8px 11px",borderRadius:8,border:0,background:"#19b7a4",color:"white"}}>{browserBusy?"Working...":"Review & prepare approvals"}</button>
               <button type="button" onClick={()=>void executeBrowserPlan()} disabled={browserBusy || !browserSelectedSessionId || !browserSessions.find(s=>s.session_id===browserSelectedSessionId)?.can_execute || browserPlan.some((a,i)=>browserActionNeedsApproval(a.kind)&&browserApprovals[i]?.status!=="approved")} style={{padding:"8px 11px",borderRadius:8,border:0,background:"#4d8c70",color:"white"}}>{browserBusy?"Running...":"Run approved plan"}</button>
             </div>
             {browserRunResult && <div style={{marginTop:10,padding:10,borderRadius:8,border:"1px solid #365b4a",background:"rgba(77,140,112,.1)"}}>
@@ -909,8 +966,8 @@ export default function Home() {
           <button type="button" className="summary-control" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize my documents</button>
           {documents.length>0 && <button type="button" className="summary-control" onClick={backfillDocumentEmbeddings} disabled={embeddingBackfillBusy}>{embeddingBackfillBusy ? "Building semantic index..." : "Build / update semantic index (64 chunks)"}</button>}
           <form onSubmit={searchDocuments} style={{display:"flex",gap:7,marginTop:10}}>
-            <input value={documentSearch} onChange={e=>setDocumentSearch(e.target.value)} placeholder="Search inside your documents..." aria-label="Search document content" style={{minWidth:0,flex:1,padding:9,borderRadius:8,border:"1px solid #343148",background:"#171625",color:"white"}} />
-            <button type="submit" disabled={documentSearchBusy || documentSearch.trim().length<2} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#8175e8",color:"white"}}>{documentSearchBusy ? "Searching..." : "Search"}</button>
+            <input value={documentSearch} onChange={e=>setDocumentSearch(e.target.value)} placeholder="Search inside your documents..." aria-label="Search document content" style={{minWidth:0,flex:1,padding:9,borderRadius:8,border:"1px solid #29404b",background:"#0d1820",color:"white"}} />
+            <button type="submit" disabled={documentSearchBusy || documentSearch.trim().length<2} style={{padding:"8px 12px",borderRadius:8,border:0,background:"#19b7a4",color:"white"}}>{documentSearchBusy ? "Searching..." : "Search"}</button>
           </form>
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
           {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}>
@@ -942,8 +999,8 @@ export default function Home() {
           <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
             <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><strong>Tasks</strong><small>{tasks.filter(t=>t.status!=="completed").length} pending</small></div>
             <form onSubmit={addTask} style={{display:"flex",gap:6}}>
-              <input value={taskDraft} onChange={e=>setTaskDraft(e.target.value)} placeholder="Add a task..." aria-label="New task" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #343148",background:"#171625",color:"white"}} />
-              <button disabled={!taskDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Add</button>
+              <input value={taskDraft} onChange={e=>setTaskDraft(e.target.value)} placeholder="Add a task..." aria-label="New task" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #29404b",background:"#0d1820",color:"white"}} />
+              <button disabled={!taskDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#19b7a4",color:"white"}}>Add</button>
             </form>
             <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
               {tasks.slice(0,5).map(task=><li key={task.id} style={{display:"flex",alignItems:"center",gap:7,fontSize:13}}><button type="button" onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id} style={{border:0,background:"transparent",color:task.status==="completed"?"#70c99b":"#b7b1d5",cursor:"pointer"}}>{task.status==="completed"?"✓":"○"}</button><span dir="auto" style={{textDecoration:task.status==="completed"?"line-through":"none",opacity:task.status==="completed" ? 0.55 : 1}}>{task.description}</span></li>)}
@@ -952,8 +1009,8 @@ export default function Home() {
           <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
             <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><strong>Memory</strong><small>{memories.length} saved</small></div>
             <form onSubmit={addMemory} style={{display:"flex",gap:6}}>
-              <input value={memoryDraft} onChange={e=>setMemoryDraft(e.target.value)} placeholder="Save something..." aria-label="New memory" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #343148",background:"#171625",color:"white"}} />
-              <button disabled={!memoryDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Save</button>
+              <input value={memoryDraft} onChange={e=>setMemoryDraft(e.target.value)} placeholder="Save something..." aria-label="New memory" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #29404b",background:"#0d1820",color:"white"}} />
+              <button disabled={!memoryDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#19b7a4",color:"white"}}>Save</button>
             </form>
             <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
               {memories.slice(0,4).map(memory=><li key={memory.id} style={{display:"flex",alignItems:"start",gap:7,fontSize:13}}><span dir="auto" style={{flex:1}}>{memory.content}</span><button type="button" onClick={()=>removeMemory(memory.id)} aria-label={"Delete memory "+memory.id} style={{border:0,background:"transparent",color:"#b7b1d5",cursor:"pointer"}}>×</button></li>)}
@@ -963,7 +1020,7 @@ export default function Home() {
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
         {(toolHistory || toolHistoryNotice) && <section className="tool-history" aria-live="polite">
           <div className="tool-history-heading"><strong>سجل تنفيذ الأدوات</strong>
-            {conversationRuns.length > 0 && <select aria-label="اختيار تشغيل سابق" value={selectedRunId ?? ""} onChange={async e=>{const runId=Number(e.target.value);if(!Number.isSafeInteger(runId)||runId<=0)return;setSelectedRunId(runId);await loadToolExecutionHistory(runId,token);}} style={{maxWidth:"58%",padding:"6px 8px",borderRadius:8,border:"1px solid #343148",background:"#171625",color:"#ddd",fontSize:11}}>
+            {conversationRuns.length > 0 && <select aria-label="اختيار تشغيل سابق" value={selectedRunId ?? ""} onChange={async e=>{const runId=Number(e.target.value);if(!Number.isSafeInteger(runId)||runId<=0)return;setSelectedRunId(runId);await loadToolExecutionHistory(runId,token);}} style={{maxWidth:"58%",padding:"6px 8px",borderRadius:8,border:"1px solid #29404b",background:"#0d1820",color:"#ddd",fontSize:11}}>
               {conversationRuns.map(run=><option key={run.run_id} value={run.run_id}>Run #{run.run_id} · {run.agent} · {run.status}</option>)}
             </select>}
             {toolHistory && <span>Run #{toolHistory.run_id} · {toolHistory.status}</span>}

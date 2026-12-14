@@ -95,3 +95,94 @@ def test_interactive_website_action_routes_to_browser():
 
 def test_browser_url_request_routes_to_browser():
     assert route({"message":"Open https://example.com and click the Continue button"}) == "browser"
+
+
+def test_dragon_council_has_eight_distinct_specialist_identities():
+    from app.agents.graph import AGENTS, AGENT_DRAGON_NAMES
+
+    assert set(AGENT_DRAGON_NAMES) == set(AGENTS)
+    assert len(set(AGENT_DRAGON_NAMES.values())) == 8
+    assert AGENT_DRAGON_NAMES["research"] == "Nyx"
+    assert AGENT_DRAGON_NAMES["coding"] == "Pyra"
+    assert AGENT_DRAGON_NAMES["rag"] == "Quill"
+    assert AGENT_DRAGON_NAMES["task"] == "Volt"
+    assert AGENT_DRAGON_NAMES["memory"] == "Echo"
+    assert AGENT_DRAGON_NAMES["email"] == "Ember"
+    assert AGENT_DRAGON_NAMES["data_analyst"] == "Atlas"
+    assert AGENT_DRAGON_NAMES["browser"] == "Zephyr"
+
+
+def test_dragon_specialists_keep_domain_routing():
+    assert route({"message": "Find current official sources about the latest space mission"}) == "research"
+    assert route({"message": "Debug this Python traceback"}) == "coding"
+    assert route({"message": "Summarize my uploaded PDF"}) == "rag"
+    assert route({"message": "Show my saved memories"}) == "memory"
+    assert route({"message": "Analyze this CSV dataset"}) == "data_analyst"
+    assert route({"message": "Draft an email to my professor"}) == "email"
+    assert route({"message": "Create a task to submit my assignment"}) == "task"
+
+def test_peer_review_is_constrained_to_original_request_and_handoffs():
+    from app.agents.graph import build_peer_review_prompt
+
+    prompt = build_peer_review_prompt(
+        "Research and summarize the official release",
+        "Draft answer [S1]",
+        "Official handoff [S1] https://example.com",
+        "English",
+    )
+    assert "Do not add facts, sources, calculations" in prompt
+    assert "Original request:" in prompt
+    assert "Specialist handoffs:" in prompt
+    assert "Draft to review:" in prompt
+    assert "https://example.com" in prompt
+
+def test_coordinator_runs_peer_review_after_successful_synthesis(monkeypatch):
+    import asyncio
+    from app.agents import graph
+
+    async def fake_agent_node(state):
+        return {"response": f"{state['agent']} specialist findings"}
+
+    calls = []
+    async def fake_generate_text(prompt):
+        calls.append(prompt)
+        return "Synthesized answer" if len(calls) == 1 else "Peer-reviewed answer"
+
+    monkeypatch.setattr(graph, "agent_node", fake_agent_node)
+    monkeypatch.setattr(graph, "generate_text", fake_generate_text)
+    result = asyncio.run(graph.coordinator_node({
+        "message": "Analyze this CSV dataset and then create tasks from findings"
+    }))
+
+    assert result["workflow_status"] == "completed"
+    assert result["response"] == "Peer-reviewed answer"
+    assert result["quality_checks"]["peer_review"]["status"] == "completed"
+    assert len(calls) == 2
+    assert "Original user request:" in calls[0]
+    assert "Draft to review:" in calls[1]
+
+
+def test_coordinator_keeps_synthesis_when_peer_review_fails(monkeypatch):
+    import asyncio
+    from app.agents import graph
+
+    async def fake_agent_node(state):
+        return {"response": f"{state['agent']} specialist findings"}
+
+    calls = 0
+    async def fake_generate_text(prompt):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "Safe synthesized answer"
+        raise RuntimeError("review provider unavailable")
+
+    monkeypatch.setattr(graph, "agent_node", fake_agent_node)
+    monkeypatch.setattr(graph, "generate_text", fake_generate_text)
+    result = asyncio.run(graph.coordinator_node({
+        "message": "Analyze this CSV dataset and then create tasks from findings"
+    }))
+
+    assert result["response"].startswith("Safe synthesized answer")
+    assert result["quality_checks"]["peer_review"]["status"] == "failed_fallback"
+    assert result["workflow_status"] == "completed"

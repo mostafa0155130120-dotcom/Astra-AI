@@ -23,6 +23,13 @@ class Settings(BaseSettings):
     browserbase_api_key: str | None = None
     browserbase_project_id: str | None = None
     frontend_url: str = "http://localhost:3000"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    password_reset_token_minutes: int = 30
     gemini_model: str = "gemini-3.5-flash-lite"
     embedding_model: str = "gemini-embedding-001"
     embedding_dimensions: int = 768

@@ -1,16 +1,16 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import inspect, select, text, or_, func
+from sqlalchemy import inspect, select, text, or_, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
 from app.db import Base, engine, get_db
 from app.dependencies import current_user
-from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution, BrowserSessionRecord
-from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest, BrowserSessionCreate
+from app.models import User, Conversation, Message, Memory, Task, AgentRun, UserDocument, DocumentChunk, AgentRunDocumentSource, GmailConnection, Approval, AgentToolExecution, BrowserSessionRecord, PasswordResetToken
+from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest, BrowserSessionCreate, PasswordResetRequest, PasswordResetConfirm
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
 from app.agents.memory_context import retrieve_memory_context
@@ -27,6 +27,10 @@ from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
 import logging
+import hashlib
+import smtplib
+import asyncio
+from email.message import EmailMessage
 import csv
 import json
 import re
@@ -571,6 +575,96 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     return TokenResponse(access_token=create_access_token(str(user.id)))
+
+
+@app.post("/auth/password/forgot")
+async def request_password_reset(payload: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
+    """Send a short-lived, single-use reset link without revealing account existence."""
+    generic = {"message": "If an account exists for that email and email delivery is configured, password reset instructions will be sent."}
+    if not (settings.smtp_host and settings.smtp_from_email):
+        logger.warning("Password reset requested but SMTP is not configured")
+        return generic
+    email = payload.email.lower()
+    user = await db.scalar(select(User).where(User.email == email))
+    if not user:
+        return generic
+
+    now = datetime.now(timezone.utc)
+    await db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=now)
+    )
+    raw_token = secrets.token_urlsafe(48)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    expires_at = now + timedelta(minutes=max(5, min(settings.password_reset_token_minutes, 60)))
+    db.add(PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+    await db.commit()
+
+    reset_url = f"{settings.frontend_url.rstrip('/')}/reset-password?token={raw_token}"
+    message = EmailMessage()
+    message["Subject"] = "Reset your Astra password"
+    message["From"] = settings.smtp_from_email
+    message["To"] = email
+    message.set_content(
+        "We received a request to reset your Astra password. "
+        f"Use this one-time link within {max(5, min(settings.password_reset_token_minutes, 60))} minutes:\n\n"
+        f"{reset_url}\n\nIf you did not request this, you can ignore this email."
+    )
+
+    def deliver():
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
+            if settings.smtp_use_tls:
+                smtp.starttls()
+            if settings.smtp_username and settings.smtp_password:
+                smtp.login(settings.smtp_username, settings.smtp_password)
+            smtp.send_message(message)
+
+    try:
+        await asyncio.to_thread(deliver)
+    except Exception:
+        logger.exception("Password reset email delivery failed")
+        await db.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.token_hash == token_hash)
+            .values(used_at=datetime.now(timezone.utc))
+        )
+        await db.commit()
+    return generic
+
+
+@app.post("/auth/password/reset")
+async def confirm_password_reset(payload: PasswordResetConfirm, db: AsyncSession = Depends(get_db)):
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    reset = await db.scalar(
+        select(PasswordResetToken)
+        .where(
+            PasswordResetToken.token_hash == token_hash,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .with_for_update()
+    )
+    if not reset:
+        raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
+    user = await db.get(User, reset.user_id)
+    if not user:
+        raise HTTPException(status_code=400, detail="This reset link is invalid or has expired.")
+    user.password_hash = hash_password(payload.password)
+    reset.used_at = now
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.id != reset.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+    await db.commit()
+    return {"message": "Password updated. You can now sign in."}
+
 
 @app.get("/auth/me")
 async def me(user: User = Depends(current_user)):
