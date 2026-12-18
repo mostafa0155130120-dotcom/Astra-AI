@@ -46,6 +46,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not install the frontend dependencies. Check the Node.js and network setup." }
 } finally { Pop-Location }
 
+& (Join-Path $PSScriptRoot "ensure-local-ai.ps1")
+
 $backendCommand = "`$Host.UI.RawUI.WindowTitle = 'Astra API'; Set-Location -LiteralPath '$backendPath'; & '$venvPython' -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
 $frontendCommand = "`$Host.UI.RawUI.WindowTitle = 'Astra Web'; Set-Location -LiteralPath '$frontendPath'; npm.cmd run dev -- --hostname 127.0.0.1"
 
@@ -61,8 +63,4 @@ $processInfo | ConvertTo-Json | Set-Content -LiteralPath ".astra-local-processes
 
 Write-Host "Astra API and frontend are starting in two visible PowerShell windows."
 Write-Host "Open http://localhost:3000 after the frontend reports Ready."
-if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-    Write-Warning "Ollama is not installed. Install it and run 'ollama run qwen3.5:4b' for local agent responses; there is no paid fallback."
-} else {
-    Write-Host "If the model is not installed yet, run: ollama run qwen3.5:4b"
-}
+Write-Host "Astra selects the right specialists automatically. Ollama and the local model are prepared during startup."

@@ -4,14 +4,14 @@
 
 ## تشغيل Astra بالكامل على جهازك
 
-المشروع يعمل محليًا من غير Docker، ويستخدم SQLite على جهازك. شغّل `start-local.ps1` من مجلد المشروع. السكربت يجهز الإعدادات ويثبت المكتبات المجانية عند الحاجة ثم يفتح خادم الـAPI والواجهة في نافذتين. افتح [http://localhost:3000](http://localhost:3000). لإيقاف الخوادم استخدم `stop-local.ps1`؛ ملف SQLite يظل محفوظًا في `backend/astra-local.db`.
+المشروع يعمل محليًا من غير Docker، ويستخدم SQLite على جهازك. شغّل `start-local.ps1` من مجلد المشروع. السكربت يجهز الإعدادات والمكتبات المجانية، ويثبت Ollama ويحمل الموديل المحلي أول مرة تلقائيًا، ثم يفتح خادم الـAPI والواجهة في نافذتين. افتح [http://localhost:3000](http://localhost:3000). لإيقاف الخوادم استخدم `stop-local.ps1`؛ ملف SQLite يظل محفوظًا في `backend/astra-local.db`.
 
 ## تشغيل الـAgents بدون API مدفوع
 
-المزوّد الافتراضي في `.env.example` هو Ollama محليًا. ثبّت [Ollama](https://ollama.com/download)، ثم نزّل الموديل مرة واحدة من نافذة PowerShell:
+المزوّد الافتراضي في `.env.example` هو Ollama محليًا. عند تشغيل `start-local.ps1` يتثبت [Ollama](https://ollama.com/download) تلقائيًا إذا كان غير موجود، ثم يبدأ تنزيل الموديل المحلي:
 
 ```powershell
-ollama run qwen3.5:4b
+ollama pull qwen3.5:4b
 ```
 
 حجم نسخة 4B على مكتبة Ollama يقارب 3.3–4.0 جيجابايت حسب الملفات المحمّلة. النموذج يعمل على جهازك ولا يحتاج مفتاح Google AI أو دفعًا لكل طلب. لو جهازك ذاكرته محدودة، غيّر `OLLAMA_MODEL` إلى `qwen3.5:2b` في `.env`.
