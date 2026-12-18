@@ -104,6 +104,8 @@ def build_collaboration_plan(message: str) -> list[str]:
     )
     if not explicit_research:
         eligible.pop("research", None)
+    if data_intent and not document_intent:
+        eligible.pop("rag", None)
     if len(eligible) >= 2:
         order = ["browser", "research", "rag", "data_analyst", "coding", "email", "task"]
         selected = [agent for agent in order if eligible.get(agent, 0) > 0]
