@@ -39,11 +39,11 @@ async def test_coordinator_runs_research_then_task_and_passes_handoff(monkeypatc
         }]
 
     async def fake_generate_text(prompt):
-        if "You are Astra AI's research specialist" in prompt:
+        if "Astra's research specialist." in prompt:
             calls.append(("research", prompt))
             assert "Astra AI backend uses FastAPI" in prompt
             return "Finding: use explicit bounded handoffs. [S1] https://research.example/article"
-        if "You are Astra AI's task specialist" in prompt:
+        if "Astra's task specialist." in prompt:
             calls.append(("task", prompt))
             assert "Current user request (follow this request over older context):" in prompt
             assert "Research the latest AI agent trends and create an action plan" in prompt
