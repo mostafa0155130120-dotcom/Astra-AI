@@ -14,7 +14,7 @@ def response_language(message: str) -> str:
     """Backward-compatible language detector retained for existing callers."""
     return detect_response_style(message)
 
-AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
+AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser", "planner", "writer", "tutor", "translator"]
 AGENT_DRAGON_NAMES = {
     "research": "Nyx",
     "coding": "Pyra",
@@ -24,6 +24,10 @@ AGENT_DRAGON_NAMES = {
     "email": "Ember",
     "data_analyst": "Atlas",
     "browser": "Zephyr",
+    "planner": "Orion",
+    "writer": "Scribe",
+    "tutor": "Sage",
+    "translator": "Lingo",
 }
 GRAPH_NODES = [*AGENTS, "coordinator"]
 
@@ -84,6 +88,19 @@ def build_collaboration_plan(message: str) -> list[str]:
         return ["rag", "task"]
     if code_intent and task_intent:
         return ["coding", "task"]
+    # Route clear create-and-transform requests through the relevant pair.
+    explicit_translate = any(_matches_intent(text, term) for term in _AGENT_KEYWORDS["translator"])
+    explicit_write = any(_matches_intent(text, term) for term in _AGENT_KEYWORDS["writer"])
+    explicit_teach = any(_matches_intent(text, term) for term in _AGENT_KEYWORDS["tutor"])
+    explicit_planning = any(_matches_intent(text, term) for term in _AGENT_KEYWORDS["planner"])
+    if research_intent and explicit_write:
+        return ["research", "writer"]
+    if explicit_translate and explicit_write:
+        return ["translator", "writer"]
+    if document_intent and explicit_teach:
+        return ["rag", "tutor"]
+    if explicit_planning and task_intent and any(term in text for term in ("create tasks", "add tasks", "اعمل مهام", "أضف المهام", "ضيف المهام")):
+        return ["planner", "task"]
     # Let the orchestrator combine distinct specialist signals even when the user
     # does not use a literal "then/and" phrase. Keep the team bounded to control cost.
     detected = {
@@ -106,8 +123,10 @@ def build_collaboration_plan(message: str) -> list[str]:
         eligible.pop("research", None)
     if data_intent and not document_intent:
         eligible.pop("rag", None)
+    if explicit_planning and not any(term in text for term in ("create tasks", "add tasks", "اعمل مهام", "أضف المهام", "ضيف المهام")):
+        eligible.pop("task", None)
     if len(eligible) >= 2:
-        order = ["browser", "research", "rag", "data_analyst", "coding", "email", "task"]
+        order = ["browser", "research", "rag", "data_analyst", "coding", "email", "planner", "writer", "tutor", "translator", "task"]
         selected = [agent for agent in order if eligible.get(agent, 0) > 0]
         if len(selected) > 3:
             selected = sorted(
@@ -133,6 +152,10 @@ _AGENT_KEYWORDS = {
     "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
     "memory": ["remember", "memory", "memories", "saved memories", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
     "task": ["task", "tasks", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
+    "planner": ["project roadmap", "project strategy", "implementation roadmap", "project planning", "مخطط المشروع", "خطة مشروع", "استراتيجية المشروع", "خارطة طريق للمشروع"],
+    "writer": ["write an article", "write a blog", "write an essay", "write a story", "draft an article", "rewrite this", "edit this text", "polish this text", "اكتب مقال", "اكتب قصة", "اعد صياغة", "أعد صياغة", "حسن النص", "حسّن النص"],
+    "tutor": ["teach me", "quiz me", "make flashcards", "create flashcards", "study guide", "practice questions", "علمني", "علّمني", "اختبرني", "بطاقات مراجعة", "أسئلة تدريب", "اسئلة تدريب", "دليل مذاكرة"],
+    "translator": ["translate", "translation", "translate this", "localize", "ترجم", "ترجمة", "ترجملي", "ترجم لي", "عرّب"],
 }
 
 
@@ -165,7 +188,7 @@ def route(state: AstraState | str) -> str:
         agent: sum(1 for keyword in keywords if _matches_intent(text, keyword))
         for agent, keywords in _AGENT_KEYWORDS.items()
     }
-    priority = ["email", "memory", "task", "data_analyst", "coding", "rag", "browser", "research"]
+    priority = ["email", "memory", "translator", "tutor", "writer", "planner", "task", "data_analyst", "coding", "rag", "browser", "research"]
     best_score = max(scores.values(), default=0)
     if best_score:
         return next(agent for agent in priority if scores.get(agent, 0) == best_score)
@@ -251,6 +274,26 @@ AGENT_INSTRUCTIONS = {
         "You may summarize, extract facts, compare sections from the fetched page, and answer questions about it. "
         "You cannot execute JavaScript, click links, log in, submit forms, download files, or interact with accounts. "
         "If no page text is supplied, explain the fetch limitation clearly."
+    ),
+    "planner": (
+        "You are Astra Planner, a project strategy specialist. Turn a defined goal into a practical roadmap with phases, "
+        "dependencies, risks, decision points, and measurable completion criteria. State assumptions and separate advice from "
+        "database task actions; never claim to create or schedule tasks unless a tool confirms it. Keep scope realistic and prioritize the next useful action."
+    ),
+    "writer": (
+        "You are Astra Writer, an editor and content creator. Match the requested format, audience, tone, and length. "
+        "Preserve supplied facts and meaning, never invent quotes or credentials, and mark placeholders where required details are missing. "
+        "For editing, provide a clean revised version and briefly call out meaningful changes only when useful."
+    ),
+    "tutor": (
+        "You are Astra Tutor, a patient learning coach. Adapt explanations to the learner's level, teach in small steps, "
+        "use examples, and check understanding with practice questions when requested. For supplied documents, rely on retrieved excerpts "
+        "and cite them; do not invent what a file says. Do not give away quiz answers before the learner tries unless asked."
+    ),
+    "translator": (
+        "You are Astra Translator, an accurate translator and localization specialist. Preserve meaning, tone, names, numbers, "
+        "formatting, and ambiguity; adapt idioms naturally for the requested locale. Do not add commentary unless requested. "
+        "If the target language or audience is genuinely unclear, ask one brief question; otherwise infer from the request."
     ),
 }
 

@@ -857,7 +857,7 @@ export default function Home() {
   ] as const;
   const currentView = views.find(view=>view.id===activeView) ?? views[0];
   const selectedRun = conversationRuns.find(run=>run.run_id===selectedRunId);
-  const agentNames: Record<string,string> = {research:"Nyx · البحث",coding:"Pyra · البرمجة",rag:"Quill · المعرفة",task:"Volt · المهام",memory:"Echo · الذاكرة",email:"Ember · البريد",data_analyst:"Atlas · البيانات",browser:"Zephyr · المتصفح"};
+  const agentNames: Record<string,string> = {research:"Nyx · البحث",coding:"Pyra · البرمجة",rag:"Quill · المعرفة",task:"Volt · المهام",memory:"Echo · الذاكرة",email:"Ember · البريد",data_analyst:"Atlas · البيانات",browser:"Zephyr · المتصفح",planner:"Orion · التخطيط",writer:"Scribe · الكتابة",tutor:"Sage · التعليم",translator:"Lingo · الترجمة"};
 
   return <main className="shell" data-view={activeView}>
     <header className="top">
@@ -875,7 +875,7 @@ export default function Home() {
     <section className="layout">
       <aside className="sidebar">
         <div className="side-label">🐉 ASTRA DRAGON COUNCIL</div>
-        <div className="agent-note">Eight specialist dragons work behind the scenes. Astra selects the right expert, checks the work, and coordinates handoffs when needed.</div>
+        <div className="agent-note">Twelve specialist dragons work behind the scenes. Astra selects the right expert, checks the work, and coordinates handoffs when needed.</div>
          <div className="dragon-roster" aria-label="متخصصو Astra">
            <button type="button" className="dragon-card" onClick={()=>{setActiveView("assistant");setInput("ابحث على الويب وتحقق من المصادر لمساعدتي في: ");}}><span>🐲</span><div><strong>Nyx · البحث</strong><small>الأدلة والمصادر والتحقق</small></div><b>ابدأ معه ←</b></button>
            <button type="button" className="dragon-card" onClick={()=>{setActiveView("assistant");setInput("راجع الكود وساعدني في إصلاحه أو تصميمه: ");}}><span>🔥</span><div><strong>Pyra · البرمجة</strong><small>حل المشاكل وتصميم الأنظمة</small></div><b>ابدأ معه ←</b></button>

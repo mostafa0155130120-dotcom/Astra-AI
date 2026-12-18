@@ -19,7 +19,7 @@ class ChatRequest(BaseModel):
     browser_session_id: int | None = None
     # Every normal chat request is planned by the coordinator automatically.
     orchestrate: bool = True
-    selected_agent: Literal["auto", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"] = "auto"
+    selected_agent: Literal["auto", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser", "planner", "writer", "tutor", "translator"] = "auto"
 
 class TaskCreate(BaseModel):
     description: str = Field(min_length=1, max_length=4000)
