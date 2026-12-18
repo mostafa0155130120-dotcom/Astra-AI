@@ -1,54 +1,32 @@
-# Astra AI ✦
+# Astra AI
 
-A multi-agent AI assistant for students and knowledge workers. Astra combines a Next.js interface, a FastAPI API, PostgreSQL persistence, and a LangGraph supervisor.
+مساحة عمل عربية محلية تجمع المساعد الذكي وفريق التخصصات والملفات والبحث والمهام والذاكرة والمتصفح والتكاملات في صفحة واحدة.
 
-## What is included
+## تشغيل Astra بالكامل على جهازك
 
-- **Web app:** responsive Next.js chat interface, account registration/sign-in, guest workspaces, and a same-origin API proxy.
-- **API:** bearer-token authentication, conversations, messages, documents, tasks, and personal memories.
-- **Agent orchestration:** LangGraph supervisor with Research, Coding, RAG, Task, Memory, Email, Data Analyst, and Browser modes.
-- **Task and Memory agents:** database-backed create/list/complete task actions and save/list/search/delete memory actions, scoped to the signed-in user.
-- **Document knowledge:** upload text-based PDF, DOCX, TXT, and CSV files (10 MB max); lexical BM25-style retrieval returns filename/page source labels.
-- **Data Analyst:** deterministic CSV row counts, numeric descriptive statistics (mean, median, min, max), and categorical frequency summaries.
-- **LLM provider:** Gemini integration through `GOOGLE_API_KEY`.
-- **Persistence:** SQLAlchemy async models backed by PostgreSQL.
-- **Operations:** Docker Compose, Render Blueprint, GitHub Actions CI, and deployment-readiness documentation.
+المشروع يعمل محليًا من غير Docker، ويستخدم SQLite على جهازك. شغّل `start-local.ps1` من مجلد المشروع. السكربت يجهز الإعدادات ويثبت المكتبات المجانية عند الحاجة ثم يفتح خادم الـAPI والواجهة في نافذتين. افتح [http://localhost:3000](http://localhost:3000). لإيقاف الخوادم استخدم `stop-local.ps1`؛ ملف SQLite يظل محفوظًا في `backend/astra-local.db`.
 
-## Quick start
+## تشغيل الـAgents بدون API مدفوع
 
-1. Copy `.env.example` to `.env` and set a long random `SECRET_KEY`.
-2. Set `GOOGLE_API_KEY` if you want model responses.
-3. Start services: `docker compose up --build`.
-4. Open the web app at http://localhost:3000 and API docs at http://localhost:8000/docs.
+المزوّد الافتراضي في `.env.example` هو Ollama محليًا. ثبّت [Ollama](https://ollama.com/download)، ثم نزّل الموديل مرة واحدة من نافذة PowerShell:
 
-For local development without Docker, install `backend/requirements.txt`, run the API from `backend` with `uvicorn app.main:app --reload`, then install frontend packages and run `npm run dev` from `frontend`.
-
-## API account setup
-
-Register an account with:
-
-```bash
-curl -X POST http://localhost:8000/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"email":"you@example.com","password":"a-long-unique-password"}'
+```powershell
+ollama run qwen3.5:4b
 ```
 
-Use the returned access token in the frontend sign-in form (or send it as `Authorization: Bearer <token>`).
+حجم نسخة 4B على مكتبة Ollama يقارب 3.3–4.0 جيجابايت حسب الملفات المحمّلة. النموذج يعمل على جهازك ولا يحتاج مفتاح Google AI أو دفعًا لكل طلب. لو جهازك ذاكرته محدودة، غيّر `OLLAMA_MODEL` إلى `qwen3.5:2b` في `.env`.
 
-## Deployment
+لو احتجت PostgreSQL بدل SQLite، يمكن تشغيل المسار البديل بـ`docker compose up --build`؛ Compose يشغّل قاعدة PostgreSQL محلية ويضبط عنوان Ollama داخل الحاوية.
 
-A starter Render Blueprint is provided in `render.yaml`. Review service names, region, database plan, environment variables, and current provider pricing/limits before deploying. Set `GOOGLE_API_KEY` as a secret in the hosting dashboard; never commit credentials.
+## ما يعمل من دون مفاتيح مدفوعة
 
-## Important: MVP, not production-ready
+كل رسالة تمر تلقائيًا عبر Orchestrator: يختار التخصص المناسب، ويجمع أكثر من متخصص عندما يجمع الطلب بين مهام مختلفة، ثم يراجع الناتج قبل عرضه. لا تحتاج لتفعيل الفريق يدويًا؛ تفاصيل الوكلاء وخطواتهم تظهر أسفل كل رد. البحث والـRAG وتحليل ملفات CSV والذاكرة والمهام لديها أدوات مستقلة؛ Ollama المحلي ينسق ويشرح نتائجها بلا API مدفوع. Gmail يحتاج إعداد OAuth، والمتصفح السحابي يحتاج Browserbase؛ ميزاتهما الخارجية لا تعمل قبل إعداد الخدمة المناسبة.
 
-Astra now has working document upload/retrieval, bounded CSV analysis, and database-backed Task/Memory actions, but it is not a fully delivered production product.
+لو أردت تشغيل الواجهة فقط، ادخل `frontend` وشغّل `npm install` و`npm run dev`. الواجهة ستتصل افتراضيًا بـ`http://localhost:8000`؛ اضبط `ASTRA_API_URL` في `frontend/.env.local` لو كان API على عنوان آخر.
 
-- RAG currently uses lexical retrieval, not vector embeddings or hybrid search.
-- Scanned PDFs need OCR; XLSX ingestion and advanced data-analysis execution are not implemented.
-- Research uses free, keyless DDGS live text search (up to five snippets); search availability depends on external providers and results are leads, not verified page contents. Browser can fetch one public HTTP/HTTPS HTML or text page in read-only mode, with DNS/IP checks, pinned connections, no redirects, a 512 KB response cap, and a 20,000-character text cap; it does not automate a browser.
-- Email drafts text only; Gmail OAuth and sending are not configured.
-- Coding does not execute arbitrary code in a sandbox.
-- Database schema changes are not yet managed by Alembic migrations.
-- Rate limiting, account recovery, refresh-token rotation, monitoring, backups, and end-to-end security testing remain required.
+## الخصوصية والتشغيل
 
-Read [implementation status](docs/implementation-status.md), [architecture](docs/architecture.md), and [production readiness](docs/production-readiness.md) before using it with real users.
+- التوكن يبقى في `sessionStorage` للجلسة الحالية، ولا يُكتب في `localStorage`.
+- المتصفح السحابي لا يقرأ ملفات تعريف Chrome أو كلمات المرور المحلية. كل إجراء حساس يحتاج موافقة منفصلة.
+- بيانات المشروع وقاعدة البيانات التشغيلية محلية في إعداد Docker Compose. لا تنشر إعداداتك السرية أو ملف `.env` إلى Git.
+- إعدادات `render.yaml` مخصصة للنشر السحابي ولا تُستخدم في التشغيل المحلي.

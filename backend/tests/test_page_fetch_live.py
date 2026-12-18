@@ -16,3 +16,4 @@ def test_live_fetch_example_domain():
     assert result["title"]
     assert "Example Domain" in result["title"]
     assert "documentation examples" in result["text"].lower()
+

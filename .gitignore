@@ -8,6 +8,7 @@ venv/
 .env
 .env.*
 !.env.example
+.astra-local-processes.json
 node_modules/
 .next/
 dist/
@@ -19,3 +20,4 @@ htmlcov/
 chroma_db/
 qdrant_storage/
 .DS_Store
+

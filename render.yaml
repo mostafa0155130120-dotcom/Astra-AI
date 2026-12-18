@@ -28,3 +28,4 @@ services:
     envVars:
       - key: ASTRA_API_URL
         value: https://astra-api.onrender.com
+

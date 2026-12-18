@@ -28,3 +28,4 @@ def decode_access_token(token: str) -> str:
         return str(payload["sub"])
     except jwt.PyJWTError as exc:
         raise InvalidTokenError("Invalid or expired token") from exc
+

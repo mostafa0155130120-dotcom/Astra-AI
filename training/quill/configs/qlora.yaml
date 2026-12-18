@@ -1,0 +1,40 @@
+# Deliberately model-agnostic until base-model/license/hardware review is complete.
+model:
+  name_or_path: null
+  revision: null
+  trust_remote_code: false
+
+data:
+  train_file: training/quill/data/train.jsonl
+  validation_file: training/quill/data/validation.jsonl
+  max_seq_length: 2048
+
+quantization:
+  load_in_4bit: true
+  quant_type: nf4
+  double_quant: true
+  compute_dtype: bfloat16
+
+lora:
+  rank: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: all-linear
+  task_type: CAUSAL_LM
+
+training:
+  output_dir: training/quill/outputs
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 0.0002
+  num_train_epochs: 2
+  warmup_ratio: 0.03
+  logging_steps: 10
+  save_strategy: epoch
+  evaluation_strategy: epoch
+  gradient_checkpointing: true
+  bf16: true
+  seed: 42
+
+# Do not launch while model.name_or_path is null or before baseline evaluation is recorded.
+

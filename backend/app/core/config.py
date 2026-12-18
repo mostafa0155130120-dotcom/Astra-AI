@@ -1,12 +1,16 @@
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_PROJECT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+_ENV_FILE = _PROJECT_ENV_FILE if _PROJECT_ENV_FILE.is_file() else ".env"
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
     app_name: str = "Astra AI"
     app_env: str = "development"
     debug: bool = False
@@ -14,7 +18,28 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/astra_ai"
     google_api_key: str | None = None
+    llm_provider: str = "gemini"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3.5:4b"
+    google_oauth_client_id: str | None = None
+    google_oauth_client_secret: str | None = None
+    google_oauth_redirect_uri: str | None = None
+    integration_encryption_key: str | None = None
+    gmail_send_enabled: bool = False
+    browserbase_enabled: bool = False
+    browserbase_api_key: str | None = None
+    browserbase_project_id: str | None = None
+    frontend_url: str = "http://localhost:3000"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    password_reset_token_minutes: int = 30
     gemini_model: str = "gemini-3.5-flash-lite"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
     cors_origins: str = "http://localhost:3000"
 
     @property
@@ -61,3 +86,4 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+

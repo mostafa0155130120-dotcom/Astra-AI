@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: [main, feat/free-live-research, feat/browser-safe-page-fetch]
+    branches: [main, feat/free-live-research, feat/browser-safe-page-fetch, feat/agent-collaboration, feat/advanced-agent-orchestration, feat/browser-context-live-signin, feat/browser-context-agent-execution, feat/frontend-redesign-auth, feat/quill-qlora-foundation]
   pull_request:
-    branches: [main, feat/free-live-research]
+    branches: [main, feat/free-live-research, feat/complete-eight-agents, feat/research-source-quality, feat/task-memory-context, feat/agent-collaboration, feat/advanced-agent-orchestration, feat/browser-context-secure-ownership, feat/browser-context-live-signin]
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -15,6 +15,10 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: cd backend && python -m compileall -q app tests
       - run: cd backend && pytest -q
+      - name: Validate Quill training data contract
+        run: |
+          python -m pytest -q training/quill/tests
+          python training/quill/src/validate_dataset.py --input-dir training/quill/data
       - name: Live public webpage fetch smoke test
         run: cd backend && pytest -q tests/test_page_fetch_live.py
   frontend:
@@ -33,3 +37,4 @@ jobs:
       - run: cd frontend && npm audit --audit-level=moderate
       - run: cd frontend && npx tsc --noEmit
       - run: cd frontend && npm run build
+
