@@ -32,9 +32,17 @@ def build_collaboration_plan(message: str) -> list[str]:
     """Return a small, deterministic plan only when the request clearly needs handoffs."""
     text = (message or "").lower()
     has_url = bool(extract_url(text))
-    research_intent = should_search_web(text) or any(
-        term in text for term in ("research", "find sources", "look up", "latest", "current", "ابحث", "مصادر")
+    local_search_intent = any(
+        term in text
+        for term in (
+            "search my tasks", "search the tasks", "search this csv", "search the csv",
+            "search my csv", "search this dataset", "search the dataset",
+            "ابحث في مهامي", "دور في مهامي", "ابحث في الملف", "ابحث في ملف البيانات",
+        )
     )
+    research_intent = not local_search_intent and (should_search_web(text) or any(
+        term in text for term in ("research", "find sources", "look up", "latest", "current", "ابحث", "مصادر")
+    ))
     task_intent = any(
         term in text
         for term in (
@@ -88,6 +96,14 @@ def build_collaboration_plan(message: str) -> list[str]:
         agent: score for agent, score in detected.items()
         if score > 0 and agent != "memory"
     }
+    # A generic "search" or a programming-language name is often context for
+    # one specialist's task, not a request for a second handoff.
+    explicit_research = any(
+        _matches_intent(text, term)
+        for term in ("research", "find sources", "look up", "latest", "current", "news", "ابحث", "دور على", "اخر اخبار", "آخر أخبار", "مصادر", "بحث عن")
+    )
+    if not explicit_research:
+        eligible.pop("research", None)
     if len(eligible) >= 2:
         order = ["browser", "research", "rag", "data_analyst", "coding", "email", "task"]
         selected = [agent for agent in order if eligible.get(agent, 0) > 0]
@@ -109,7 +125,7 @@ def build_collaboration_plan(message: str) -> list[str]:
 _AGENT_KEYWORDS = {
     "research": ["research", "search", "search web", "latest", "current", "news", "ابحث", "دور على", "اخر اخبار", "آخر أخبار", "مصادر", "بحث عن"],
     "browser": ["browse", "website", "webpage", "open this site", "click", "fill form", "submit form", "press the button", "select option", "افتح الموقع", "تصفح", "اضغط", "املأ النموذج", "املئ النموذج", "قدم الطلب", "احجز على الموقع", "اقرأ الرابط", "لخص الصفحة"],
-    "coding": ["python", "javascript", "typescript", "code", "debug", "error", "traceback", "program", "كود", "برمجة", "خطأ", "ديباج"],
+    "coding": ["code", "debug", "error", "traceback", "program", "كود", "برمجة", "خطأ", "ديباج"],
     "email": ["email", "emails", "gmail", "inbox", "check my mail", "check inbox", "read my emails", "send mail", "draft mail", "ميل", "الميل", "شيك على الميل", "اتشيك", "ايميل", "إيميل", "ايميلات", "إيميلات", "ايملات", "ايميلاتي", "إيميلاتي", "بريد", "رسالة رسمية"],
     "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data analysis", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
     "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
@@ -137,6 +153,8 @@ def _matches_intent(text: str, keyword: str) -> bool:
 def route(state: AstraState | str) -> str:
     raw_message = state if isinstance(state, str) else state.get("message", "")
     text = " ".join((raw_message or "").lower().split())
+    if len(build_collaboration_plan(text)) > 1:
+        return "coordinator"
     if extract_url(text):
         return "browser"
 
