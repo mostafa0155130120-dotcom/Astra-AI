@@ -1798,10 +1798,10 @@ async def conversation_agent_runs(
             "agent": run.agent,
             "status": run.status,
             "created_at": run.created_at,
-            "agents_used": (run.workflow_metadata or {}).get("agents_used", []),
-            "workflow_trace": (run.workflow_metadata or {}).get("workflow_trace", []),
-            "workflow_status": (run.workflow_metadata or {}).get("workflow_status", run.status),
-            "quality_checks": (run.workflow_metadata or {}).get("quality_checks", {}),
+            "agents_used": (getattr(run, "workflow_metadata", None) or {}).get("agents_used", []),
+            "workflow_trace": (getattr(run, "workflow_metadata", None) or {}).get("workflow_trace", []),
+            "workflow_status": (getattr(run, "workflow_metadata", None) or {}).get("workflow_status", run.status),
+            "quality_checks": (getattr(run, "workflow_metadata", None) or {}).get("quality_checks", {}),
         }
         for run in rows
     ]

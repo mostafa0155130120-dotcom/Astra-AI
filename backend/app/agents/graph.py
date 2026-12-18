@@ -137,8 +137,6 @@ def _matches_intent(text: str, keyword: str) -> bool:
 def route(state: AstraState | str) -> str:
     raw_message = state if isinstance(state, str) else state.get("message", "")
     text = " ".join((raw_message or "").lower().split())
-    if build_collaboration_plan(text):
-        return "coordinator"
     if extract_url(text):
         return "browser"
 
