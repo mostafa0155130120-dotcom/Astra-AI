@@ -97,11 +97,11 @@ def test_browser_url_request_routes_to_browser():
     assert route({"message":"Open https://example.com and click the Continue button"}) == "browser"
 
 
-def test_dragon_council_has_eight_distinct_specialist_identities():
+def test_dragon_council_has_twelve_distinct_specialist_identities():
     from app.agents.graph import AGENTS, AGENT_DRAGON_NAMES
 
     assert set(AGENT_DRAGON_NAMES) == set(AGENTS)
-    assert len(set(AGENT_DRAGON_NAMES.values())) == 8
+    assert len(set(AGENT_DRAGON_NAMES.values())) == 12
     assert AGENT_DRAGON_NAMES["research"] == "Nyx"
     assert AGENT_DRAGON_NAMES["coding"] == "Pyra"
     assert AGENT_DRAGON_NAMES["rag"] == "Quill"
@@ -110,6 +110,10 @@ def test_dragon_council_has_eight_distinct_specialist_identities():
     assert AGENT_DRAGON_NAMES["email"] == "Ember"
     assert AGENT_DRAGON_NAMES["data_analyst"] == "Atlas"
     assert AGENT_DRAGON_NAMES["browser"] == "Zephyr"
+    assert AGENT_DRAGON_NAMES["planner"] == "Orion"
+    assert AGENT_DRAGON_NAMES["writer"] == "Scribe"
+    assert AGENT_DRAGON_NAMES["tutor"] == "Sage"
+    assert AGENT_DRAGON_NAMES["translator"] == "Lingo"
 
 
 def test_dragon_specialists_keep_domain_routing():
