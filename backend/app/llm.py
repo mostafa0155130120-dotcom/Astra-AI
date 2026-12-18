@@ -17,6 +17,8 @@ async def generate_text(prompt: str) -> str:
                         "model": settings.ollama_model,
                         "messages": [{"role": "user", "content": prompt}],
                         "stream": False,
+                        "think": False,
+                        "options": {"temperature": 0.2, "num_predict": 512},
                     },
                 )
                 response.raise_for_status()
