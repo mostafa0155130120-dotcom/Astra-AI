@@ -298,7 +298,7 @@ AGENT_INSTRUCTIONS = {
 }
 
 
-AGENT_TIMEOUT_SECONDS = 90
+AGENT_TIMEOUT_SECONDS = 210
 AGENT_RETRY_ATTEMPTS = 2
 
 
@@ -428,6 +428,35 @@ async def coordinator_node(state: AstraState) -> AstraState:
             "agents_used": [],
             "workflow_trace": workflow_trace,
             "workflow_status": workflow_status,
+        }
+
+    # A single specialist already has a role-specific quality checklist. Avoid three
+    # sequential local model calls (specialist, synthesis, peer review) for simple turns.
+    # Multi-specialist work still gets coordinator synthesis and independent review.
+    if len(plan) == 1 and len(handoffs) == 1:
+        specialist, response = handoffs[0]
+        quality_checks = (
+            validate_research_citations(response, research_sources)
+            if specialist == "research"
+            else {
+                "status": "not_applicable",
+                "sources_checked": 0,
+                "citations_found": 0,
+                "invalid_citations": [],
+                "snippet_only_citations": [],
+                "unverified_urls": [],
+            }
+        )
+        quality_checks["peer_review"] = {"status": "not_required_single_specialist"}
+        return {
+            "response": response,
+            "agent": "coordinator",
+            "agents_used": agents_used,
+            "workflow_trace": workflow_trace,
+            "workflow_status": "completed",
+            "quality_checks": quality_checks,
+            "task_items": task_items,
+            "research_sources": research_sources,
         }
 
     target_language = detect_response_style(original_request, state.get("conversation_history"))
