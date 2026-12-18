@@ -13,3 +13,4 @@ Do not disclose security vulnerabilities publicly. Contact the repository mainta
 ## Deployment status
 
 This repository is an MVP starter and must not be treated as production-hardened until authentication, authorization, tenant isolation, rate limiting, audit logging, secret management, dependency scanning, and end-to-end tests have been reviewed.
+

@@ -6,7 +6,7 @@ Astra AI is still an MVP. A successful build, green unit tests, or a healthy Pre
 
 - Authenticated API routes scope conversations, tasks, memories, documents, and retrieved chunks to the authenticated user.
 - Passwords are hashed with Argon2 and API access uses signed JWTs.
-- Uploaded files are limited to PDF, DOCX, TXT, and CSV, with a 10 MB request-file limit.
+- Uploaded files are limited to PDF, DOCX, TXT, CSV, and XLSX, with a bounded 10 MB read limit. XLSX indexes every non-empty worksheet; retrieval is capped at 5,000 chunks per request.
 - RAG retrieval is lexical and can miss paraphrases; citations identify uploaded filenames and PDF pages where available.
 - CSV analysis is deterministic descriptive statistics only. It does not execute arbitrary user-supplied code.
 - Research, Browser, Email, and Coding modes must not claim live integrations or external actions that are not configured.
@@ -36,3 +36,4 @@ Astra AI is still an MVP. A successful build, green unit tests, or a healthy Pre
 - Do not promote a deployment or merge a pull request until CI passes and the relevant Preview smoke tests pass.
 - Keep production environment variables and production domains unchanged during feature development.
 - Google Search grounding and other paid provider features must remain disabled until their billing impact is explicitly reviewed.
+

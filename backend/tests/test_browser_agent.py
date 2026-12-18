@@ -52,3 +52,4 @@ def test_browser_agent_reports_fetch_failure_without_claiming_page_was_read(monk
 
     assert "Do not imply that the page was read" in result["response"]
     assert "Article body text" not in result["response"]
+

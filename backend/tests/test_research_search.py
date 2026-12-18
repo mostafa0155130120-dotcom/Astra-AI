@@ -14,7 +14,7 @@ def test_search_web_normalizes_and_limits_results(monkeypatch):
     monkeypatch.setattr(research, "_search_sync", fake_search)
     results = asyncio.run(research.search_web("  latest   AI news  "))
     assert results == [
-        {"title": "A", "url": "https://example.com/a", "snippet": "summary"}
+        {"title": "A", "url": "https://example.com/a", "snippet": "summary", "domain": "example.com"}
     ]
 
 
@@ -42,3 +42,4 @@ def test_should_search_web_for_freshness_requests():
 def test_should_not_search_web_for_general_explanations():
     assert not research.should_search_web("Explain how a neural network works")
     assert not research.should_search_web("اشرحلي يعني ايه RAG")
+

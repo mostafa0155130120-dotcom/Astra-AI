@@ -16,7 +16,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     };
     const body = ["GET","HEAD"].includes(request.method) ? undefined : isMultipart ? await request.formData() : await request.text();
     const response = await fetch(url,{method:request.method,headers,body:body as BodyInit | undefined,cache:"no-store"});
-    return new NextResponse(response.body,{status:response.status,headers:{"Content-Type":response.headers.get("content-type") || "application/json","Cache-Control":"no-store"}});
+    return new NextResponse(response.body,{status:response.status,headers:{"Content-Type":response.headers.get("content-type") || "application/json","Cache-Control":"no-store",...(response.headers.get("x-agent-run-id") ? {"X-Agent-Run-ID":response.headers.get("x-agent-run-id")!} : {}),...(response.headers.get("x-agent-conversation-id") ? {"X-Agent-Conversation-ID":response.headers.get("x-agent-conversation-id")!} : {})}});
   } catch {
     return NextResponse.json({detail:"Astra API is unavailable"},{status:503});
   }
@@ -25,3 +25,4 @@ export const GET=proxy;
 export const POST=proxy;
 export const PATCH=proxy;
 export const DELETE=proxy;
+

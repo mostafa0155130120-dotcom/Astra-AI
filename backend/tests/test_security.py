@@ -8,3 +8,4 @@ def test_password_hash_roundtrip():
 def test_token_roundtrip():
     token = create_access_token("123")
     assert decode_access_token(token) == "123"
+

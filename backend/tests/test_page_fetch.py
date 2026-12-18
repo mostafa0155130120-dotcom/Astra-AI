@@ -178,3 +178,4 @@ def test_dns_lookup_rejects_when_bounded_capacity_is_exhausted(monkeypatch):
     monkeypatch.setattr(page_fetch, "_DNS_SLOTS", NoCapacity())
     with pytest.raises(TimeoutError, match="capacity"):
         page_fetch._resolve_public_ip("busy.example", 443)
+

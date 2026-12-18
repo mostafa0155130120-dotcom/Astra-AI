@@ -270,3 +270,4 @@ async def fetch_webpage(url: str) -> dict[str, str] | None:
     except Exception:
         # Keep network details and internal destination information out of prompts.
         return {"error": "The webpage could not be safely fetched or was not readable."}
+

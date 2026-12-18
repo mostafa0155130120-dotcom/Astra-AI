@@ -19,3 +19,4 @@ async def current_user(credentials: HTTPAuthorizationCredentials | None = Depend
     if user is None:
         raise HTTPException(status_code=401, detail="User not found")
     return user
+
