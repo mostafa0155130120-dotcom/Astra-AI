@@ -1,4 +1,4 @@
-from app.agents.retrieval import rank_document_chunks, tokenize
+from app.agents.retrieval import clean_extracted_text, rank_document_chunks, tokenize
 
 
 def test_tokenize_removes_common_words_and_keeps_arabic():
@@ -24,3 +24,52 @@ def test_rank_document_chunks_does_not_fall_back_to_unrelated_chunks():
 def test_summary_mode_preserves_document_order():
     chunks = [{"content": "first"}, {"content": "second"}]
     assert rank_document_chunks(chunks, "anything", limit=2, include_all=True) == chunks
+
+
+def test_clean_extracted_text_repairs_spaced_pdf_words_and_percentages():
+    extracted = "C o n v o l u t i o n a l N e u r a l N e t w o r k s 8 7 . 7 6 %"
+    cleaned = clean_extracted_text(extracted)
+    assert "Convolutional Neural Networks" in cleaned
+    assert "87.76%" in cleaned
+
+
+def test_retrieval_matches_ocr_spaced_model_names_and_metrics():
+    chunks = [{
+        "filename": "Technical_Report_corrected.pdf",
+        "file_type": "pdf",
+        "page_number": 2,
+        "content": "V i T pre-trained models achieve 8 7 . 7 6 % top-1 accuracy; CNN baseline is 8 7 . 5 4 %.",
+    }]
+    ranked = rank_document_chunks(chunks, "What is the ViT top-1 accuracy 87.76%?", limit=3)
+    assert len(ranked) == 1
+    assert ranked[0]["page_number"] == 2
+    assert "ViT" in ranked[0]["content"]
+    assert "87.76%" in ranked[0]["content"]
+
+
+def test_retrieval_matches_spaced_gflops_value():
+    chunks = [{
+        "filename": "report.pdf",
+        "file_type": "pdf",
+        "page_number": 2,
+        "content": "S w i n T r a n s f o r m e r reaches 8 3 . 5 % with 1 5 . 4 G F L O P s.",
+    }]
+    ranked = rank_document_chunks(chunks, "Swin Transformer 15.4 GFLOPs", limit=2)
+    assert len(ranked) == 1
+    assert ranked[0]["page_number"] == 2
+
+
+def test_retrieval_normalizes_arabic_variants_and_builds_sources():
+    from app.agents.retrieval import build_document_sources
+
+    chunks = [
+        {"filename":"plan.pdf","file_type":"pdf","page_number":3,"content":"تفاصيل المشروع الجديد وموعد التسليم في يناير."},
+        {"filename":"other.txt","file_type":"txt","page_number":None,"content":"ملاحظات عن الطبخ والوصفات."},
+    ]
+    ranked = rank_document_chunks(chunks, "موعد تسليم مشروع", limit=3)
+    assert len(ranked) == 1
+    assert ranked[0]["filename"] == "plan.pdf"
+    sources = build_document_sources(ranked)
+    assert sources[0]["type"] == "document"
+    assert sources[0]["title"] == "plan.pdf, page 3"
+    assert sources[0]["score"] > 0
