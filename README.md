@@ -1,4 +1,4 @@
-# Astra AI ✦
+# Astra AI 
 
 Astra AI is an AI-powered assistant workspace for research, coding, document Q&A, tasks, personal memory, and CSV analysis. It combines a Next.js frontend, FastAPI backend, LangGraph routing, PostgreSQL, and Google Gemini.
 
