@@ -73,3 +73,9 @@ def test_retrieval_normalizes_arabic_variants_and_builds_sources():
     assert sources[0]["type"] == "document"
     assert sources[0]["title"] == "plan.pdf, page 3"
     assert sources[0]["score"] > 0
+
+
+def test_summary_mode_samples_across_the_entire_document():
+    chunks = [{"content": f"page {index}", "page_number": index + 1} for index in range(10)]
+    selected = rank_document_chunks(chunks, "summarize report", limit=4, include_all=True)
+    assert [item["page_number"] for item in selected] == [1, 4, 7, 10]

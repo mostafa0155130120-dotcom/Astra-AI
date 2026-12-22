@@ -56,7 +56,13 @@ def rank_document_chunks(chunks: list[dict], query: str, limit: int = 6, include
         return []
     cleaned_chunks = [{**item, "content": clean_extracted_text(item.get("content", ""))} for item in chunks]
     if include_all:
-        return cleaned_chunks[:limit]
+        if len(cleaned_chunks) <= limit:
+            return cleaned_chunks
+        if limit == 1:
+            return [cleaned_chunks[0]]
+        # A summary should cover the whole document, not only its first pages.
+        indices = [round(index * (len(cleaned_chunks) - 1) / (limit - 1)) for index in range(limit)]
+        return [cleaned_chunks[index] for index in indices]
     query_terms = set(_match_tokens(query))
     if not query_terms:
         return []
