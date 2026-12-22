@@ -14,6 +14,8 @@ def clean_extracted_text(text: str) -> str:
     """Repair common PDF extraction artifacts while preserving ordinary word boundaries."""
     value = str(text or "").replace("\u00a0", " ").replace("\u200b", "")
     value = _OCR_LETTER_SPACING.sub(lambda match: re.sub(r"\s+", "", match.group(0)), value)
+    # Restore boundaries between CamelCase words while preserving acronyms such as CNN and ViT.
+    value = re.sub(r"(?<=[a-z])(?=[A-Z][a-z])", " ", value)
     value = _OCR_DECIMAL.sub(lambda match: re.sub(r"\s+", "", match.group(0)), value)
     value = re.sub(r"(?<=\d)\s+(?=%)", "", value)
     return re.sub(r"[ \t]+", " ", value).strip()
