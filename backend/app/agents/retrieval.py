@@ -50,7 +50,7 @@ def _match_tokens(text: str) -> list[str]:
 def _compact_for_matching(text: str) -> str:
     """Compact whitespace only for fallback matching against legacy character-spaced PDF text."""
     normalized = normalize_arabic(clean_extracted_text(text).lower())
-    return re.sub(r"\\s+", "", normalized)
+    return re.sub(r"\s+", "", normalized)
 
 
 def rank_document_chunks(chunks: list[dict], query: str, limit: int = 6, include_all: bool = False) -> list[dict]:

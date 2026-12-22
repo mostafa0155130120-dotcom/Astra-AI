@@ -79,3 +79,15 @@ def test_summary_mode_samples_across_the_entire_document():
     chunks = [{"content": f"page {index}", "page_number": index + 1} for index in range(10)]
     selected = rank_document_chunks(chunks, "summarize report", limit=4, include_all=True)
     assert [item["page_number"] for item in selected] == [1, 4, 7, 10]
+
+
+def test_compact_matching_removes_ocr_glyph_spacing():
+    from app.agents.retrieval import _compact_for_matching
+    assert _compact_for_matching("S w i n T r a n s f o r m e r") == "swintransformer"
+
+
+def test_ocr_spaced_acronym_can_be_retrieved_without_other_matching_words():
+    chunks = [{"filename":"report.pdf","page_number":5,"content":"C N N"}]
+    ranked = rank_document_chunks(chunks, "CNN", limit=1)
+    assert len(ranked) == 1
+    assert ranked[0]["page_number"] == 5
