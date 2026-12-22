@@ -72,6 +72,24 @@ def _extract_docx_text(raw: bytes) -> str:
     return "\n".join(parts)
 
 
+def _single_letter_token_ratio(text: str) -> float:
+    words = re.findall(r"[A-Za-z]+", text or "")
+    if not words:
+        return 0.0
+    return sum(len(word) == 1 for word in words) / len(words)
+
+
+def _extract_pdf_page_text(page) -> str:
+    """Prefer pypdf's layout extraction when it repairs glyph-spaced text."""
+    plain_text = page.extract_text() or ""
+    try:
+        layout_text = page.extract_text(extraction_mode="layout") or ""
+    except (TypeError, ValueError, NotImplementedError):
+        layout_text = ""
+    selected = layout_text if layout_text and _single_letter_token_ratio(layout_text) < _single_letter_token_ratio(plain_text) else plain_text
+    return clean_extracted_text(selected)
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "astra-api"}
@@ -146,7 +164,7 @@ async def upload_document(
             reader = PdfReader(BytesIO(raw))
             if reader.is_encrypted:
                 raise HTTPException(status_code=400, detail="Password-protected PDFs are not supported")
-            pages = [(i + 1, clean_extracted_text(page.extract_text() or "")) for i, page in enumerate(reader.pages)]
+            pages = [(i + 1, _extract_pdf_page_text(page)) for i, page in enumerate(reader.pages)]
         elif suffix == ".docx":
             pages = [(None, _extract_docx_text(raw))]
         elif suffix == ".csv":

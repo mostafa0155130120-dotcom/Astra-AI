@@ -8,7 +8,7 @@ from app.agents import research
 from app.agents.retrieval import build_document_sources, rank_document_chunks
 from app.agents.tools import execute_native_agent, retrieve_relevant_memories
 from app import llm
-from app.main import _decode_text_bytes
+from app.main import _decode_text_bytes, _extract_pdf_page_text
 
 
 def test_word_boundary_routing_avoids_false_positives():
@@ -197,3 +197,13 @@ async def test_arabic_task_priority_detection():
     assert db.commits == 1
     assert db.added.priority == 5
     assert "#99" in response
+
+
+def test_pdf_extraction_prefers_layout_when_plain_text_has_spaced_glyphs():
+    class FakePage:
+        def extract_text(self, extraction_mode=None):
+            if extraction_mode == "layout":
+                return "CNN compares with Vision Transformer and reports 87.76% accuracy."
+            return "C N N c o m p a r e s w i t h V i s i o n T r a n s f o r m e r"
+
+    assert _extract_pdf_page_text(FakePage()) == "CNN compares with Vision Transformer and reports 87.76% accuracy."
