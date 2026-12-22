@@ -1,16 +1,38 @@
 import asyncio
-from urllib.parse import urlparse
+import re
+import time
+from collections import OrderedDict
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from ddgs import DDGS
 
 
 MAX_RESULTS = 5
-SEARCH_TIMEOUT_SECONDS = 10
+SEARCH_TIMEOUT_SECONDS = 8
+CACHE_TTL_SECONDS = 300
+CACHE_MAX_ENTRIES = 64
+
+_SEARCH_CACHE: OrderedDict[str, tuple[float, list[dict[str, str]]]] = OrderedDict()
+
+_TRACKING_PARAMS = {
+    "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "ref_src",
+}
+
 _SEARCH_INTENT_TERMS = (
     "latest", "current", "today", "yesterday", "news", "search", "research",
     "weather", "price", "prices", "release", "recent", "this week", "this month",
+    "update", "updates", "score", "scores", "version", "compare",
     "ابحث", "دور على", "اخر", "آخر", "اليوم", "النهارده", "حاليا", "حاليًا",
     "اخبار", "أخبار", "مصادر", "بحث عن", "سعر", "اسعار", "أسعار", "طقس", "الطقس",
+    "تحديث", "أحدث", "احدث",
+)
+
+_QUERY_PREFIX_PATTERNS = (
+    r"^(?:please\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?",
+    r"^(?:search\s+(?:the\s+)?web\s+(?:for|about)\s+|search\s+(?:for|about)\s+|look\s+up\s+|research\s+(?:on|about)?\s*)",
+    r"^(?:find\s+(?:me\s+)?(?:info(?:rmation)?|sources|results|news)?\s*(?:on|about|for)\s+)",
+    r"^(?:لو\s+سمحت\s+|ممكن\s+)",
+    r"^(?:ابحث\s+(?:لي\s+)?(?:في\s+الويب\s+|على\s+النت\s+)?عن\s+|دور\s+(?:لي\s+)?على\s+|هات\s+(?:لي\s+)?مصادر\s+عن\s+)",
 )
 
 
@@ -19,51 +41,208 @@ def should_search_web(query: str) -> bool:
     return any(term in text for term in _SEARCH_INTENT_TERMS)
 
 
+def clean_search_query(query: str) -> str:
+    """Strip conversational filler prefixes so metasearch queries stay focused and fast."""
+    cleaned = " ".join((query or "").split())
+    for pattern in _QUERY_PREFIX_PATTERNS:
+        cleaned = re.sub(pattern, "", cleaned, count=1, flags=re.IGNORECASE).strip()
+    cleaned = cleaned.strip(" \t\n?？!！:：.,،؛")
+    return (cleaned or " ".join((query or "").split()))[:400]
+
+
+def _canonical_url(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        kept = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+        ]
+        path = parts.path.rstrip("/") or "/"
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, urlencode(kept), ""))
+    except ValueError:
+        return url
+
+
+def _extract_domain(url: str) -> str:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+        return host[4:] if host.startswith("www.") else host
+    except ValueError:
+        return ""
+
+
 def _normalize_result(item: dict) -> dict[str, str] | None:
     title = str(item.get("title") or "").strip()
     url = str(item.get("url") or item.get("href") or "").strip()
     snippet = str(item.get("snippet") or item.get("body") or "").strip()
-    parsed = urlparse(url)
-    if (not title or parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None):
+    parsed = urlsplit(url)
+    if (
+        not title
+        or parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         return None
-    return {"title": title, "url": url, "snippet": snippet[:1200]}
+    return {"title": title, "url": url, "snippet": " ".join(snippet.split())[:1200]}
+
+
+def _rank_and_dedupe(results: list[dict[str, str]], query: str) -> list[dict[str, str]]:
+    query_terms = {
+        term.lower()
+        for term in re.findall(r"[\w\u0600-\u06FF]+", query)
+        if len(term) > 2
+    }
+    seen: set[str] = set()
+    scored: list[tuple[float, int, dict[str, str]]] = []
+    for idx, item in enumerate(results):
+        key = _canonical_url(item["url"])
+        if key in seen:
+            continue
+        seen.add(key)
+        title_l = item["title"].lower()
+        snippet_l = item["snippet"].lower()
+        score = 0.0
+        for term in query_terms:
+            if term in title_l:
+                score += 2.0
+            if term in snippet_l:
+                score += 1.0
+        if item["url"].lower().startswith("https://"):
+            score += 0.3
+        if len(item["snippet"]) >= 60:
+            score += 0.5
+        scored.append((score, idx, item))
+
+    scored.sort(key=lambda entry: (-entry[0], entry[1]))
+    return [item for _, _, item in scored[:MAX_RESULTS]]
+
+
+def _cache_get(key: str) -> list[dict[str, str]] | None:
+    entry = _SEARCH_CACHE.get(key)
+    if entry is None:
+        return None
+    stored_at, results = entry
+    if time.monotonic() - stored_at > CACHE_TTL_SECONDS:
+        _SEARCH_CACHE.pop(key, None)
+        return None
+    _SEARCH_CACHE.move_to_end(key)
+    return [dict(item) for item in results]
+
+
+def _cache_set(key: str, results: list[dict[str, str]]) -> None:
+    if not results:
+        return
+    _SEARCH_CACHE[key] = (time.monotonic(), [dict(item) for item in results])
+    _SEARCH_CACHE.move_to_end(key)
+    while len(_SEARCH_CACHE) > CACHE_MAX_ENTRIES:
+        _SEARCH_CACHE.popitem(last=False)
 
 
 def _search_sync(query: str) -> list[dict[str, str]]:
-    results = DDGS(timeout=8).text(query, max_results=MAX_RESULTS, backend="auto")
+    fetch_count = MAX_RESULTS + 3  # slight headroom so dedupe still yields up to MAX_RESULTS
+    results = DDGS(timeout=6).text(query, max_results=fetch_count, backend="auto")
     normalized = []
     for item in results or []:
-        title = str(item.get("title") or "").strip()
-        url = str(item.get("href") or "").strip()
-        snippet = str(item.get("body") or "").strip()
-        normalized_item = _normalize_result({"title": title, "url": url, "snippet": snippet})
+        if not isinstance(item, dict):
+            continue
+        normalized_item = _normalize_result({
+            "title": item.get("title"),
+            "url": item.get("href") or item.get("url"),
+            "snippet": item.get("body") or item.get("snippet"),
+        })
         if normalized_item:
             normalized.append(normalized_item)
-        if len(normalized) >= MAX_RESULTS:
-            break
     return normalized
 
 
-async def search_web(query: str) -> list[dict[str, str]]:
-    """Run a small, keyless metasearch request without blocking the API event loop."""
-    cleaned_query = " ".join((query or "").split())[:400]
+async def search_web_with_status(query: str) -> dict:
+    """Run a fast, cached, keyless metasearch with structured status metadata."""
+    cleaned_query = clean_search_query(query)
     if not cleaned_query:
-        return []
+        return {
+            "results": [],
+            "status": "skipped",
+            "query": "",
+            "duration_ms": 0,
+            "cached": False,
+            "error": None,
+        }
+
+    cache_key = cleaned_query.lower()
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return {
+            "results": cached,
+            "status": "ok",
+            "query": cleaned_query,
+            "duration_ms": 0,
+            "cached": True,
+            "error": None,
+        }
+
+    started = time.monotonic()
     try:
         raw_results = await asyncio.wait_for(
             asyncio.to_thread(_search_sync, cleaned_query),
             timeout=SEARCH_TIMEOUT_SECONDS,
         )
-        normalized = []
-        for item in raw_results or []:
-            if not isinstance(item, dict):
-                continue
-            result = _normalize_result(item)
-            if result:
-                normalized.append(result)
-            if len(normalized) >= MAX_RESULTS:
-                break
-        return normalized
+        normalized = [
+            item
+            for raw in (raw_results or [])
+            if isinstance(raw, dict)
+            for item in [_normalize_result(raw)]
+            if item is not None
+        ]
+        ranked = _rank_and_dedupe(normalized, cleaned_query)
+        duration_ms = int((time.monotonic() - started) * 1000)
+        if ranked:
+            _cache_set(cache_key, ranked)
+        return {
+            "results": ranked,
+            "status": "ok" if ranked else "empty",
+            "query": cleaned_query,
+            "duration_ms": duration_ms,
+            "cached": False,
+            "error": None,
+        }
+    except asyncio.TimeoutError:
+        return {
+            "results": [],
+            "status": "timeout",
+            "query": cleaned_query,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "cached": False,
+            "error": "Live web search timed out before returning results.",
+        }
     except Exception:
-        return []
+        return {
+            "results": [],
+            "status": "error",
+            "query": cleaned_query,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "cached": False,
+            "error": "Live web search is temporarily unavailable.",
+        }
+
+
+async def search_web(query: str) -> list[dict[str, str]]:
+    """Run a small, keyless metasearch request without blocking the API event loop."""
+    outcome = await search_web_with_status(query)
+    return outcome["results"]
+
+
+def build_web_sources(results: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Convert normalized web search results into structured UI source items."""
+    return [
+        {
+            "id": f"web-{idx}",
+            "type": "web",
+            "title": item["title"],
+            "url": item["url"],
+            "domain": _extract_domain(item["url"]),
+            "snippet": item["snippet"][:260] + ("…" if len(item["snippet"]) > 260 else ""),
+        }
+        for idx, item in enumerate(results, start=1)
+    ]
