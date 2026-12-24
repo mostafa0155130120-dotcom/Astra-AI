@@ -13,7 +13,7 @@ from app.models import User, Conversation, Message, Memory, Task, AgentRun, User
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.language import detect_response_style
-from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
+from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items, extract_task_items
 from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import clean_extracted_text, rank_document_chunks, build_contextual_query, expand_parent_context, build_document_sources
 from app.agents.embeddings import embed_texts, embeddings_enabled
@@ -1324,6 +1324,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             workflow_status = result.get("workflow_status", "completed")
             quality_checks = result.get("quality_checks", quality_checks)
             task_items = result.get("task_items", [])
+            if effective_agent == "task" and not task_items:
+                task_items = extract_task_items(answer)
             task_step_completed = (
                 "task" in agents_used
                 and (
