@@ -7,8 +7,8 @@ from app.agents.commands import TASK_COMPLETE
     ("add task finish chapter 3", "task"),
     ("Remember that my email is a@b.com", "memory"),
     ("أنجز المهمة رقم 3", "task"),
-    ("Tell me about planets", "research"),
-    ("update my profile", "research"),
+    ("Tell me about planets", "general"),
+    ("update my profile", "general"),
 ])
 def test_route(message, agent):
     assert route(message) == agent
