@@ -1,4 +1,5 @@
 import base64
+import secrets
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
@@ -127,7 +128,7 @@ def oauth_state_purpose(state: str) -> str | None:
 def build_google_login_url() -> str:
     """Start Google OpenID Connect login using the configured Google OAuth app."""
     client_id, _, redirect_uri = _oauth_config()
-    nonce = __import__("secrets").token_urlsafe(24)
+    nonce = secrets.token_urlsafe(24)
     state = jwt.encode(
         {"purpose": "astra-login", "nonce": nonce,
          "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
@@ -203,7 +204,7 @@ async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
     email = str(identity["email"]).strip().lower()
     user = await db.scalar(select(User).where(User.email == email))
     if user is None:
-        user = User(email=email, password_hash=hash_password(__import__("secrets").token_urlsafe(48)))
+        user = User(email=email, password_hash=hash_password(secrets.token_urlsafe(48)))
         db.add(user)
         try:
             await db.commit()
