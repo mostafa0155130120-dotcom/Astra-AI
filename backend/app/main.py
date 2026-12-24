@@ -59,6 +59,10 @@ def _ensure_agent_run_conversation_column(sync_connection):
     if "conversation_id" not in columns:
         sync_connection.execute(text("ALTER TABLE agent_runs ADD COLUMN conversation_id INTEGER REFERENCES conversations(id) ON DELETE CASCADE"))
     sync_connection.execute(text("CREATE INDEX IF NOT EXISTS ix_agent_runs_conversation_id ON agent_runs (conversation_id)"))
+    if inspector.has_table("messages"):
+        message_columns = {column["name"] for column in inspector.get_columns("messages")}
+        if "attachment_ids" not in message_columns:
+            sync_connection.execute(text("ALTER TABLE messages ADD COLUMN attachment_ids JSON NOT NULL DEFAULT '[]'"))
     if inspector.has_table("document_chunks"):
         chunk_columns = {column["name"] for column in inspector.get_columns("document_chunks")}
         for name, sql_type in (("embedding", "JSON"), ("embedding_model", "VARCHAR(100)"), ("structure", "JSON")):
@@ -805,11 +809,15 @@ async def backfill_document_embeddings(
     return {"processed": len(chunks_to_embed), "remaining": int(remaining or 0), "embedding_model": settings.embedding_model}
 
 
-async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, run_id: int | None = None):
-    result = await db.execute(
+async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, run_id: int | None = None, document_ids: list[int] | None = None):
+    statement = (
         select(DocumentChunk, UserDocument.filename, UserDocument.file_type)
         .join(UserDocument, DocumentChunk.document_id == UserDocument.id)
         .where(DocumentChunk.user_id == user_id, UserDocument.user_id == user_id)
+    )
+    if document_ids:
+        statement = statement.where(DocumentChunk.document_id.in_(document_ids))
+    result = await db.execute(statement
         .order_by(DocumentChunk.document_id, DocumentChunk.id)
         .limit(5000)
     )
@@ -1208,9 +1216,20 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             if item.role in {"user", "assistant"}
         ]
 
+    requested_attachment_ids = list(dict.fromkeys(payload.attachment_ids))
+    if requested_attachment_ids:
+        owned_ids = set(await db.scalars(select(UserDocument.id).where(UserDocument.user_id == user.id, UserDocument.id.in_(requested_attachment_ids))))
+        if owned_ids != set(requested_attachment_ids):
+            raise HTTPException(status_code=404, detail="One or more attached files were not found in this workspace")
+    inherited_attachment_ids = set()
+    if payload.conversation_id:
+        prior_attachment_rows = await db.scalars(select(Message.attachment_ids).where(Message.conversation_id == conversation.id, Message.role == "user").order_by(Message.id.desc()).limit(12))
+        for ids in prior_attachment_rows:
+            inherited_attachment_ids.update(item for item in (ids or []) if isinstance(item, int))
+    active_attachment_ids = requested_attachment_ids or sorted(inherited_attachment_ids)
     run = AgentRun(user_id=user.id, conversation_id=conversation.id, agent="supervisor", status="running", input_text=payload.message)
     db.add(run)
-    current_message = Message(conversation_id=conversation.id, role="user", content=payload.message)
+    current_message = Message(conversation_id=conversation.id, role="user", content=payload.message, attachment_ids=requested_attachment_ids)
     db.add(current_message)
     await db.commit()
     run_id = run.id
@@ -1221,6 +1240,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         history = [{"role": m.role, "content": m.content[:4000]} for m in reversed(history_rows)]
         agent_message = payload.message
         effective_agent = route(payload.message)  # Client-supplied agent selection is intentionally ignored.
+        if active_attachment_ids and effective_agent == "general":
+            effective_agent = "rag"
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
@@ -1235,9 +1256,9 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         "Use these exact values as the source of truth. Do not invent calculations or claim to have analyzed rows not represented here. "
                         "Mention the dataset filename and explain any limitations.\n\n" + csv_context
                     )
-            if effective_agent in {"rag", "data_analyst"}:
+            if effective_agent in {"rag", "data_analyst"} or active_attachment_ids:
                 retrieval_query = build_contextual_query(payload.message, history_rows)
-                context, document_sources = await retrieve_document_context(db, user.id, retrieval_query, run_id=run_id)
+                context, document_sources = await retrieve_document_context(db, user.id, retrieval_query, run_id=run_id, document_ids=active_attachment_ids or None)
                 if context:
                     agent_message += (
                         "\n\nUse only the following retrieved excerpts from this user's uploaded files as supporting evidence. "
