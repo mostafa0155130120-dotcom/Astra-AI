@@ -138,8 +138,20 @@ async def google_login():
 
 
 @app.get("/integrations/gmail/callback")
-async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_db)):
+async def gmail_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
     """Shared Google OAuth callback for Astra sign-in and the separate Gmail integration."""
+    if error:
+        return RedirectResponse(
+            url=settings.frontend_url.rstrip("/") + "/?auth_error=google_cancelled",
+            status_code=303,
+        )
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Google OAuth callback is missing required parameters")
     purpose = oauth_state_purpose(state)
     if purpose == "astra-login":
         access_token = await complete_google_login(code, state, db)
