@@ -18,6 +18,7 @@ async function readApiResponse<T = any>(res: Response): Promise<T> {
 
 export default function Home() {
   const [token,setToken] = useState("");
+  const [isGuest,setIsGuest] = useState(false);
   const [authReady,setAuthReady] = useState(false);
   const [authMode,setAuthMode] = useState<"login"|"register">("login");
   const [authEmail,setAuthEmail] = useState("");
@@ -58,7 +59,7 @@ export default function Home() {
           sessionStorage.setItem("astra_access_token", callbackToken);
           window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
         }
-        const savedToken = callbackToken || sessionStorage.getItem("astra_access_token") || sessionStorage.getItem("astra_guest_token");
+        const savedToken = callbackToken || sessionStorage.getItem("astra_access_token");
         if (!savedToken) return;
         const check = await fetch("/api/auth/me", { headers: { Authorization: "Bearer " + savedToken } });
         if (!check.ok) {
@@ -68,6 +69,7 @@ export default function Home() {
         }
         if (!active) return;
         sessionStorage.setItem("astra_access_token", savedToken);
+        setIsGuest(Boolean(sessionStorage.getItem("astra_guest_token")));
         setToken(savedToken);
         await refreshWorkspace(savedToken);
       } catch (err) {
@@ -91,6 +93,7 @@ export default function Home() {
       if (!res.ok) throw new Error(data.detail || "Authentication failed");
       sessionStorage.setItem("astra_access_token", data.access_token);
       sessionStorage.removeItem("astra_guest_token");
+      setIsGuest(false);
       setToken(data.access_token);
       await refreshWorkspace(data.access_token);
     } catch (err) {
@@ -121,6 +124,7 @@ export default function Home() {
       if (!res.ok) throw new Error(data.detail || "Could not start a guest session");
       sessionStorage.setItem("astra_guest_token", data.access_token);
       sessionStorage.setItem("astra_access_token", data.access_token);
+      setIsGuest(true);
       setToken(data.access_token);
       await refreshWorkspace(data.access_token);
     } catch (err) {
@@ -131,7 +135,7 @@ export default function Home() {
   function signOut() {
     sessionStorage.removeItem("astra_access_token");
     sessionStorage.removeItem("astra_guest_token");
-    setToken(""); setMessages([]); setConversationId(undefined);
+    setToken(""); setIsGuest(false); setMessages([]); setConversationId(undefined);
     setConversations([]); setDocuments([]); setPendingAttachmentIds([]);
     setSelectedFiles([]); setInput(""); setError("");
   }
@@ -222,7 +226,7 @@ export default function Home() {
         {documentNotice&&<p className="sidebar-notice" dir="auto">{documentNotice}</p>}
         {documents.length>0&&<button className="sidebar-text-button" type="button" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize documents</button>}
       </div>
-      <div className="sidebar-footer"><span className="online-indicator"></span><span>{token?"Workspace ready":"Connecting to Astra…"}</span><span className="guest-label">GUEST</span></div>
+      <div className="sidebar-footer"><span className="online-indicator"></span><span>{token?"Workspace ready":"Connecting to Astra…"}</span><span className="guest-label">{isGuest ? "GUEST" : "ACCOUNT"}</span></div>
     </aside>
     {sidebarOpen&&<button type="button" className="sidebar-backdrop" aria-label="Close sidebar" onClick={()=>setSidebarOpen(false)}/>}
     <section className="workspace-main">
