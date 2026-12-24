@@ -1,3 +1,4 @@
+import pytest
 from urllib.parse import parse_qs, urlparse
 
 from app.agents.commands import MEMORY_SAVE, TASK_CREATE
@@ -64,9 +65,6 @@ def test_user_requested_week_plan_is_persisted_but_ambiguous_action_plan_is_not(
     assert should_persist_task_plan("Plan my study week")
     assert should_persist_task_plan("Make me a study plan for two weeks")
     assert not should_persist_task_plan("Research this topic and create an action plan")
-
-
-import pytest
 
 
 @pytest.mark.asyncio
