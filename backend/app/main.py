@@ -1315,7 +1315,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         agent_message += (
                             "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, CSV, or XLSX file first."
                         )
-            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent,"history":history})
+            memory_context = await retrieve_memory_context(db, user.id, payload.message)
+            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent,"history":history,"conversation_history":history,"memory_context":memory_context})
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
             agents_used = result.get("agents_used", [effective_agent])
