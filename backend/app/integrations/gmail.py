@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.security import create_access_token, hash_password
 from app.models import GmailConnection, User
 
 
@@ -113,6 +114,84 @@ async def complete_oauth(code: str, state: str, db: AsyncSession) -> dict:
         ))
     await db.commit()
     return {"connected": True, "email": email}
+
+
+def build_google_login_url() -> str:
+    """Start Google OpenID Connect login using the configured Google OAuth app."""
+    client_id, _, redirect_uri = _oauth_config()
+    nonce = __import__("secrets").token_urlsafe(24)
+    state = jwt.encode(
+        {"purpose": "astra-login", "nonce": nonce,
+         "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
+        settings.secret_key, algorithm="HS256",
+    )
+    params = {
+        "client_id": client_id, "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": "openid email profile",
+        "state": state, "nonce": nonce, "prompt": "select_account",
+    }
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
+
+
+async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
+    """Verify Google's OIDC identity and issue the existing Astra access token."""
+    client_id, client_secret, redirect_uri = _oauth_config()
+    try:
+        state_claims = jwt.decode(state, settings.secret_key, algorithms=["HS256"])
+        if state_claims.get("purpose") != "astra-login":
+            raise ValueError("Invalid state purpose")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid or expired Google login state") from exc
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        token_response = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={"code": code, "client_id": client_id, "client_secret": client_secret,
+                  "redirect_uri": redirect_uri, "grant_type": "authorization_code"},
+        )
+        if token_response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Google sign-in code exchange failed")
+        id_token = token_response.json().get("id_token")
+        if not id_token:
+            raise HTTPException(status_code=502, detail="Google did not return an identity token")
+        verification = await client.get(
+            "https://oauth2.googleapis.com/tokeninfo", params={"id_token": id_token}
+        )
+        if verification.status_code != 200:
+            raise HTTPException(status_code=401, detail="Google identity verification failed")
+        identity = verification.json()
+
+    if identity.get("aud") != client_id or identity.get("iss") not in {
+        "accounts.google.com", "https://accounts.google.com"
+    }:
+        raise HTTPException(status_code=401, detail="Google identity token has an invalid audience or issuer")
+    if identity.get("nonce") != state_claims.get("nonce"):
+        raise HTTPException(status_code=401, detail="Google identity token nonce did not match")
+    try:
+        expires_at = int(identity.get("exp", "0"))
+    except (TypeError, ValueError):
+        expires_at = 0
+    if expires_at <= int(datetime.now(timezone.utc).timestamp()):
+        raise HTTPException(status_code=401, detail="Google identity token has expired")
+    if str(identity.get("email_verified", "")).lower() not in {"true", "1"}:
+        raise HTTPException(status_code=403, detail="Use a Google account with a verified email address")
+    email = str(identity.get("email", "")).strip().lower()
+    if not email or not identity.get("sub"):
+        raise HTTPException(status_code=401, detail="Google did not provide a verified account identity")
+
+    user = await db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(email=email, password_hash=hash_password(__import__("secrets").token_urlsafe(48)))
+        db.add(user)
+        try:
+            await db.commit()
+            await db.refresh(user)
+        except Exception:
+            await db.rollback()
+            user = await db.scalar(select(User).where(User.email == email))
+            if user is None:
+                raise HTTPException(status_code=409, detail="Could not create the Astra account for this Google identity")
+    return create_access_token(str(user.id))
 
 
 async def _get_gmail_access_token(connection: GmailConnection) -> str:
