@@ -4,8 +4,6 @@ import { FormEvent, useEffect, useState } from "react";
 type Message = { role: "user" | "assistant"; content: string; attachments?: string[] };
 type ConversationItem = { id: number; title: string; created_at?: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
-type TaskItem = { id: number; description: string; status: string; priority: number };
-type MemoryItem = { id: number; category: string; content: string };
 async function readApiResponse<T = any>(res: Response): Promise<T> {
   const raw = await res.text();
   try {
@@ -20,6 +18,12 @@ async function readApiResponse<T = any>(res: Response): Promise<T> {
 
 export default function Home() {
   const [token,setToken] = useState("");
+  const [authReady,setAuthReady] = useState(false);
+  const [authMode,setAuthMode] = useState<"login"|"register">("login");
+  const [authEmail,setAuthEmail] = useState("");
+  const [authPassword,setAuthPassword] = useState("");
+  const [authBusy,setAuthBusy] = useState(false);
+  const [authError,setAuthError] = useState("");
   const [messages,setMessages] = useState<Message[]>([]);
   const [input,setInput] = useState("");
   const [busy,setBusy] = useState(false);
@@ -32,56 +36,105 @@ export default function Home() {
   const [selectedFiles,setSelectedFiles] = useState<File[]>([]);
   const [pendingAttachmentIds,setPendingAttachmentIds] = useState<number[]>([]);
   const [documentNotice,setDocumentNotice] = useState("");
-  const [tasks,setTasks] = useState<TaskItem[]>([]);
-  const [taskDraft,setTaskDraft] = useState("");
-  const [memories,setMemories] = useState<MemoryItem[]>([]);
-  const [memoryDraft,setMemoryDraft] = useState("");
   const [sidebarOpen,setSidebarOpen] = useState(false);
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, tasksRes, memoriesRes, chatsRes] = await Promise.all([
+    const [docsRes, chatsRes] = await Promise.all([
       fetch("/api/documents", { headers }),
-      fetch("/api/tasks", { headers }),
-      fetch("/api/memories", { headers }),
       fetch("/api/conversations", { headers }),
     ]);
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
-    if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
-    if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
     if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
   }
 
   useEffect(() => {
     let active = true;
-    async function startGuestSession() {
+    async function restoreSession() {
       try {
-        const savedToken = sessionStorage.getItem("astra_guest_token");
-        if (savedToken) {
-          const check = await fetch("/api/auth/me", { headers: { Authorization: "Bearer " + savedToken } });
-          if (check.ok) {
-            if (!active) return;
-            setToken(savedToken);
-            if (active) await refreshWorkspace(savedToken);
-            return;
-          }
-          sessionStorage.removeItem("astra_guest_token");
+        const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+        const callbackToken = fragment.get("astra_token");
+        if (callbackToken) {
+          sessionStorage.setItem("astra_access_token", callbackToken);
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
         }
-        const res = await fetch("/api/auth/guest", { method: "POST" });
-        const data = await readApiResponse(res);
-        if (!res.ok) throw new Error(data.detail || "Could not start a guest session");
+        const savedToken = callbackToken || sessionStorage.getItem("astra_access_token") || sessionStorage.getItem("astra_guest_token");
+        if (!savedToken) return;
+        const check = await fetch("/api/auth/me", { headers: { Authorization: "Bearer " + savedToken } });
+        if (!check.ok) {
+          sessionStorage.removeItem("astra_access_token");
+          sessionStorage.removeItem("astra_guest_token");
+          return;
+        }
         if (!active) return;
-        sessionStorage.setItem("astra_guest_token", data.access_token);
-        setToken(data.access_token);
-        await refreshWorkspace(data.access_token);
+        sessionStorage.setItem("astra_access_token", savedToken);
+        setToken(savedToken);
+        await refreshWorkspace(savedToken);
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "Could not start Astra");
+        if (active) setAuthError(err instanceof Error ? err.message : "Could not restore your session");
+      } finally {
+        if (active) setAuthReady(true);
       }
     }
-    startGuestSession();
+    restoreSession();
     return () => { active = false; };
   }, []);
 
+  async function submitAuth(e: FormEvent) {
+    e.preventDefault();
+    if (!authEmail.trim() || !authPassword || authBusy) return;
+    setAuthBusy(true); setAuthError("");
+    try {
+      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: authEmail.trim(), password: authPassword }) });
+      const data = await readApiResponse(res);
+      if (!res.ok) throw new Error(data.detail || "Authentication failed");
+      sessionStorage.setItem("astra_access_token", data.access_token);
+      sessionStorage.removeItem("astra_guest_token");
+      setToken(data.access_token);
+      await refreshWorkspace(data.access_token);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Could not sign in");
+    } finally { setAuthBusy(false); }
+  }
+
+  async function signInWithGoogle() {
+    if (authBusy) return;
+    setAuthBusy(true); setAuthError("");
+    try {
+      const res = await fetch("/api/auth/google");
+      const data = await readApiResponse(res);
+      if (!res.ok || !data.authorization_url) throw new Error(data.detail || "Google sign-in is not configured yet");
+      window.location.assign(data.authorization_url);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Could not start Google sign-in");
+      setAuthBusy(false);
+    }
+  }
+
+  async function continueAsGuest() {
+    if (authBusy) return;
+    setAuthBusy(true); setAuthError("");
+    try {
+      const res = await fetch("/api/auth/guest", { method: "POST" });
+      const data = await readApiResponse(res);
+      if (!res.ok) throw new Error(data.detail || "Could not start a guest session");
+      sessionStorage.setItem("astra_guest_token", data.access_token);
+      sessionStorage.setItem("astra_access_token", data.access_token);
+      setToken(data.access_token);
+      await refreshWorkspace(data.access_token);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Could not start a guest session");
+    } finally { setAuthBusy(false); }
+  }
+
+  function signOut() {
+    sessionStorage.removeItem("astra_access_token");
+    sessionStorage.removeItem("astra_guest_token");
+    setToken(""); setMessages([]); setConversationId(undefined);
+    setConversations([]); setDocuments([]); setPendingAttachmentIds([]);
+    setSelectedFiles([]); setInput(""); setError("");
+  }
 
   async function openConversation(id: number) {
     if (!token || busy) return;
@@ -129,56 +182,6 @@ export default function Home() {
     if (res.ok) setDocuments(items=>items.filter(item=>item.id!==id));
   }
 
-  async function addTask(e: FormEvent) {
-    e.preventDefault();
-    if (!taskDraft.trim() || !token) return;
-    const res = await fetch("/api/tasks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ description: taskDraft.trim(), priority: 3 }),
-    });
-    const data = await readApiResponse(res);
-    if (res.ok) {
-      setTasks(items => [data, ...items]);
-      setTaskDraft("");
-    } else {
-      setError(data.detail || "Could not create task");
-    }
-  }
-
-  async function completeTask(id: number) {
-    const res = await fetch("/api/tasks/" + id + "/complete", {
-      method: "PATCH",
-      headers: { Authorization: "Bearer " + token },
-    });
-    if (res.ok) setTasks(items => items.map(item => item.id === id ? { ...item, status: "completed" } : item));
-  }
-
-  async function addMemory(e: FormEvent) {
-    e.preventDefault();
-    if (!memoryDraft.trim() || !token) return;
-    const res = await fetch("/api/memories", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ category: "general", content: memoryDraft.trim() }),
-    });
-    const data = await readApiResponse(res);
-    if (res.ok) {
-      setMemories(items => [data, ...items]);
-      setMemoryDraft("");
-    } else {
-      setError(data.detail || "Could not save memory");
-    }
-  }
-
-  async function removeMemory(id: number) {
-    const res = await fetch("/api/memories/" + id, {
-      method: "DELETE",
-      headers: { Authorization: "Bearer " + token },
-    });
-    if (res.ok) setMemories(items => items.filter(item => item.id !== id));
-  }
-
   async function send(e: FormEvent) {
     e.preventDefault(); if((!input.trim() && selectedFiles.length===0) || busy) return;
     const message=input.trim() || "Please review the attached file(s) and help me with them."; const filesToSend=[...selectedFiles];
@@ -200,6 +203,9 @@ export default function Home() {
     finally { setBusy(false); setUploading(false); }
   }
 
+  if (!authReady) return <main className="auth-screen"><div className="auth-card"><div className="auth-brand">✦ ASTRA<span>.AI</span></div><div className="auth-spinner"></div><p>Preparing your workspace…</p></div></main>;
+  if (!token) return <main className="auth-screen"><div className="auth-card"><div className="auth-brand">✦ ASTRA<span>.AI</span></div><div className="auth-kicker">YOUR AI WORKSPACE</div><h1>{authMode === "login" ? "Welcome back" : "Create your account"}</h1><p className="auth-description">Sign in to continue your conversations, files, and personal workspace.</p><button className="google-auth-button" type="button" onClick={signInWithGoogle} disabled={authBusy}><span className="google-g">G</span>Continue with Google</button><div className="auth-divider"><span>or continue with email</span></div><form className="auth-form" onSubmit={submitAuth}><label>Email address<input type="email" autoComplete="email" required value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="you@example.com"/></label><label>Password<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={authMode === "register" ? 10 : 1} required value={authPassword} onChange={e=>setAuthPassword(e.target.value)} placeholder={authMode === "register" ? "At least 10 characters" : "Your password"}/></label><button className="auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"}</button></form>{authError&&<p className="auth-error" role="alert">{authError}</p>}<p className="auth-switch">{authMode === "login" ? "New to Astra?" : "Already have an account?"} <button type="button" onClick={()=>{setAuthMode(mode=>mode==="login"?"register":"login");setAuthError("");}}>{authMode === "login" ? "Create an account" : "Sign in"}</button></p><button className="guest-auth-button" type="button" onClick={continueAsGuest} disabled={authBusy}>Continue as guest</button><p className="auth-terms">Your files and conversations stay in your own workspace.</p></div></main>;
+
   return <main className="astra-workspace" data-theme={theme}>
     <aside className={"workspace-sidebar"+(sidebarOpen?" is-open":"")}>
       <div className="sidebar-brand"><span className="brand-symbol">✦</span><span>ASTRA<span className="brand-accent">.AI</span></span></div>
@@ -216,21 +222,11 @@ export default function Home() {
         {documentNotice&&<p className="sidebar-notice" dir="auto">{documentNotice}</p>}
         {documents.length>0&&<button className="sidebar-text-button" type="button" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize documents</button>}
       </div>
-      <div className="sidebar-section workspace-tools">
-        <div className="section-heading"><span>TASKS</span><span className="section-count">{tasks.filter(t=>t.status!=="completed").length}</span></div>
-        <form className="sidebar-inline-form" onSubmit={addTask}><input value={taskDraft} onChange={e=>setTaskDraft(e.target.value)} placeholder="Add a task…" aria-label="New task"/><button disabled={!taskDraft.trim()||!token} aria-label="Add task">＋</button></form>
-        {tasks.length===0?<p className="sidebar-empty">Your tasks will appear here.</p>:<ul className="sidebar-list">{tasks.slice(0,6).map(task=><li key={task.id}><button type="button" className={"task-check"+(task.status==="completed"?" is-done":"")} onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id}>{task.status==="completed"?"✓":"○"}</button><span className={"list-text"+(task.status==="completed"?" is-done":"")}>{task.description}</span></li>)}</ul>}
-      </div>
-      <div className="sidebar-section workspace-tools memory-section">
-        <div className="section-heading"><span>MEMORY</span><span className="section-count">{memories.length}</span></div>
-        <form className="sidebar-inline-form" onSubmit={addMemory}><input value={memoryDraft} onChange={e=>setMemoryDraft(e.target.value)} placeholder="Save a memory…" aria-label="New memory"/><button disabled={!memoryDraft.trim()||!token} aria-label="Save memory">＋</button></form>
-        {memories.length===0?<p className="sidebar-empty">Saved notes stay in this workspace.</p>:<ul className="sidebar-list">{memories.slice(0,5).map(memory=><li key={memory.id}><span className="list-icon">◉</span><span className="list-text" title={memory.content}>{memory.content}</span><button type="button" className="icon-action" onClick={()=>removeMemory(memory.id)} aria-label={"Delete memory "+memory.id}>×</button></li>)}</ul>}
-      </div>
       <div className="sidebar-footer"><span className="online-indicator"></span><span>{token?"Workspace ready":"Connecting to Astra…"}</span><span className="guest-label">GUEST</span></div>
     </aside>
     {sidebarOpen&&<button type="button" className="sidebar-backdrop" aria-label="Close sidebar" onClick={()=>setSidebarOpen(false)}/>}
     <section className="workspace-main">
-      <header className="workspace-topbar"><div className="topbar-left"><button type="button" className="mobile-menu-button" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle workspace sidebar">☰</button><div><div className="topbar-title">Astra Assistant</div><div className="topbar-subtitle">Your personal AI workspace</div></div></div><div className="topbar-actions"><button type="button" className="theme-toggle" onClick={()=>setTheme(t=>t==="light"?"dark":"light")} aria-label={theme==="light"?"Switch to dark mode":"Switch to light mode"} title={theme==="light"?"Dark mode":"Light mode"}>{theme==="light"?"☾":"☀"}</button><div className="topbar-status"><span className="online-indicator"></span>{token?"Online":"Connecting…"}</div></div></header>
+      <header className="workspace-topbar"><div className="topbar-left"><button type="button" className="mobile-menu-button" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle workspace sidebar">☰</button><div><div className="topbar-title">Astra Assistant</div><div className="topbar-subtitle">Your personal AI workspace</div></div></div><div className="topbar-actions"><button type="button" className="signout-button" onClick={signOut}>Sign out</button><button type="button" className="theme-toggle" onClick={()=>setTheme(t=>t==="light"?"dark":"light")} aria-label={theme==="light"?"Switch to dark mode":"Switch to light mode"} title={theme==="light"?"Dark mode":"Light mode"}>{theme==="light"?"☾":"☀"}</button><div className="topbar-status"><span className="online-indicator"></span>{token?"Online":"Connecting…"}</div></div></header>
       <section className="conversation-scroll"><div className="conversation-inner">
         {messages.length===0?<div className="welcome-screen"><div className="welcome-mark">✦</div><div className="welcome-eyebrow">ONE ASSISTANT. MANY CAPABILITIES.</div><h1>What can I help you with?</h1><p className="welcome-description">Ask anything, work with your documents, explore ideas, or organize your day. Astra will take care of the right approach.</p><div className="starter-grid">
           <button type="button" onClick={()=>setInput("ابحث عن أحدث أخبار الذكاء الاصطناعي مع المصادر.")}><span className="starter-icon">⌕</span><span><strong>Research a topic</strong><small>Find information and sources</small></span><span className="starter-arrow">↗</span></button>
