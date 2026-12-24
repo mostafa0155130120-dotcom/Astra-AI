@@ -15,7 +15,7 @@ def extract_url(message: str) -> str | None:
 
 
 def _has(text: str, words: list[str]) -> bool:
-    return any(re.search(rf"\\b{re.escape(w)}s?\\b", text) if w.isascii() else w in text for w in words)
+    return any(re.search(rf"\b{re.escape(w)}s?\b", text) if w.isascii() else w in text for w in words)
 
 
 def route(state: AstraState | str) -> str:
