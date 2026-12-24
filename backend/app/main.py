@@ -972,12 +972,14 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
     return "\n\n".join(excerpts), sources
 
 
-async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: str = ""):
-    documents = await db.scalars(
-        select(UserDocument)
-        .where(UserDocument.user_id == user_id, UserDocument.file_type.in_(["csv", "xlsx"]))
-        .order_by(UserDocument.created_at.desc())
+async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: str = "", document_ids: list[int] | None = None):
+    statement = select(UserDocument).where(
+        UserDocument.user_id == user_id,
+        UserDocument.file_type.in_(["csv", "xlsx"]),
     )
+    if document_ids:
+        statement = statement.where(UserDocument.id.in_(document_ids))
+    documents = await db.scalars(statement.order_by(UserDocument.created_at.desc()))
     datasets = []
     for document in documents:
         result = await db.execute(
@@ -1242,14 +1244,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         effective_agent = route(payload.message)  # Client-supplied agent selection is intentionally ignored.
         if active_attachment_ids and effective_agent == "general":
             effective_agent = "rag"
-        native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
+        native_answer = None if active_attachment_ids else await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
             run.agent = effective_agent
         else:
             csv_context = ""
             if effective_agent == "data_analyst":
-                csv_context = await retrieve_csv_analysis_context(db, user.id, payload.message)
+                csv_context = await retrieve_csv_analysis_context(db, user.id, payload.message, document_ids=active_attachment_ids or None)
                 if csv_context:
                     agent_message += (
                         "\n\nThe following descriptive statistics were computed deterministically from this user's uploaded CSV files. "
