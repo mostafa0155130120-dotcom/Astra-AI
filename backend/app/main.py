@@ -12,19 +12,64 @@ from app.models import User, Conversation, Message, Memory, Task, AgentRun, User
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate
 from app.agents.graph import graph, route
 from app.agents.tools import execute_native_agent
-from app.agents.retrieval import rank_document_chunks
+from app.agents.retrieval import clean_extracted_text, rank_document_chunks
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
 from io import BytesIO, StringIO
 from pathlib import Path
 import secrets
 import logging
+import re
 import csv
 import json
 from pypdf import PdfReader
 from docx import Document as DocxDocument
 
 logger = logging.getLogger(__name__)
+
+def _decode_text_bytes(raw: bytes) -> str:
+    """Decode UTF-8 text or Arabic Windows-1256 exports without corrupting content."""
+    for encoding in ("utf-8-sig", "utf-8", "cp1256"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _extract_docx_text(raw: bytes) -> str:
+    """Extract paragraphs and table cells from DOCX files."""
+    docx_file = DocxDocument(BytesIO(raw))
+    parts = [p.text.strip() for p in docx_file.paragraphs if p.text.strip()]
+    for table in docx_file.tables:
+        for row in table.rows:
+            cells = [" ".join(cell.text.split()) for cell in row.cells]
+            if any(cells):
+                parts.append(" | ".join(cells))
+    return "\n".join(parts)
+
+
+def _single_letter_token_ratio(text: str) -> float:
+    words = re.findall(r"[A-Za-z]+", text or "")
+    if not words:
+        return 0.0
+    return sum(len(word) == 1 for word in words) / len(words)
+
+
+def _extract_pdf_page_text(page) -> str:
+    """Use layout extraction when it repairs character-spaced PDF text."""
+    plain_text = page.extract_text() or ""
+    try:
+        layout_text = page.extract_text(extraction_mode="layout") or ""
+    except Exception:
+        layout_text = ""
+    selected = (
+        layout_text
+        if layout_text and _single_letter_token_ratio(layout_text) < _single_letter_token_ratio(plain_text)
+        else plain_text
+    )
+    return clean_extracted_text(selected)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -96,19 +141,17 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
             reader = PdfReader(BytesIO(raw))
             if reader.is_encrypted:
                 raise HTTPException(status_code=400, detail="Password-protected PDFs are not supported")
-            pages = [(i + 1, page.extract_text() or "") for i, page in enumerate(reader.pages)]
+            pages = [(i + 1, _extract_pdf_page_text(page)) for i, page in enumerate(reader.pages)]
         elif suffix == ".docx":
-            docx_file = DocxDocument(BytesIO(raw))
-            text_content = "\n".join(p.text for p in docx_file.paragraphs if p.text.strip())
-            pages = [(None, text_content)]
+            pages = [(None, _extract_docx_text(raw))]
         elif suffix == ".csv":
-            csv_text = raw.decode("utf-8-sig")
+            csv_text = _decode_text_bytes(raw)
             rows = list(csv.reader(StringIO(csv_text)))
             if not rows:
                 raise HTTPException(status_code=400, detail="The CSV file is empty.")
             pages = [(None, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows))]
         else:
-            pages = [(None, raw.decode("utf-8-sig"))]
+            pages = [(None, _decode_text_bytes(raw))]
     except HTTPException:
         raise
     except Exception:
@@ -118,7 +161,7 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
         if suffix == ".csv":
             chunks.extend((page_no, row) for row in page_text.splitlines() if row.strip())
             continue
-        cleaned = " ".join(page_text.split())
+        cleaned = clean_extracted_text(page_text)
         for start in range(0, len(cleaned), 900):
             piece = cleaned[start:start + 1100]
             if len(piece.strip()) >= 20:
@@ -162,7 +205,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str):
             "filename": filename,
             "file_type": file_type,
             "page_number": chunk.page_number,
-            "content": chunk.content,
+            "content": clean_extracted_text(chunk.content),
         }
         for chunk, filename, file_type in result.all()
     ]
