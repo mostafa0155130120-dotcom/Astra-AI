@@ -227,7 +227,7 @@ def should_persist_task_plan(message: str) -> bool:
     explicit_patterns = (
         r"\b(?:create|add|make|save)\s+tasks?\b",
         r"\b(?:remind me to|don't let me forget to|i need to remember to|todo\s*:)",
-        r"\b(?:make|prepare|give me)\s+(?:a\s+)?(?:study\s+|project\s+|work\s+|weekly\s+|daily\s+)?plan\b|\bcreate\s+(?:a\s+)?(?:study|project|weekly|daily)\s+plan\b|\bplan\s+(?:my|our|the)\s+(?:study|week|day|project|work|schedule)\b",
+        r"\b(?:make(?:\s+me)?|prepare|give me)\s+(?:a\s+)?(?:study\s+|project\s+|work\s+|weekly\s+|daily\s+)?plan\b|\bcreate\s+(?:a\s+)?(?:study|project|weekly|daily)\s+plan\b|\bplan\s+(?:my|our|the)\s+(?:study|week|day|project|work|schedule)\b",
         r"\b(?:turn|convert)\s+(?:the\s+)?(?:findings|results|this)\s+into\s+(?:actionable\s+)?(?:tasks?|steps)\b",
         r"\b(?:make|create)\s+(?:a\s+)?to-?do\s+list\b",
         r"(?:حول|حوّل|حولوا|حوّلوا)\s+(?:النتائج|النتايج|ها|ده|دا)\s+(?:(?:إلى|الى)\s+|ل)?(?:المهام|مهام|تاسكات)",
