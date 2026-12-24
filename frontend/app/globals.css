@@ -72,3 +72,14 @@ html,body{height:100%;margin:0;background:var(--aw-bg);color:var(--aw-text);font
 .astra-workspace[data-theme="dark"] .guest-label,.astra-workspace[data-theme="dark"] .section-count{background:#252d39;color:#a7b1c0}
 .astra-workspace[data-theme="dark"] .theme-toggle{background:#252d39;border-color:#3b4656;color:#f3d98a}
 .astra-workspace[data-theme="dark"] .workspace-error{background:#352326;border-color:#684147;color:#ffc2c2}
+
+
+/* Chat attachments */
+.composer-attach{display:grid;place-items:center;width:34px;height:34px;flex:none;border:1px solid #e7e7ef;border-radius:10px;background:#f8f8fc;color:#7770c9;font-size:21px;cursor:pointer}
+.composer-attach input{display:none}
+.composer-attach:has(input:disabled){opacity:.45;cursor:not-allowed}
+.composer-file-list{display:flex;flex-wrap:wrap;gap:7px;margin:8px 2px 0}
+.composer-file-list>span,.message-attachments>span{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 9px;border:1px solid #e4e3f0;border-radius:8px;background:#f7f6ff;color:#615a9e;font-size:10px;overflow-wrap:anywhere}
+.composer-file-list button{border:0;background:transparent;color:#827bb6;font-size:14px;cursor:pointer}
+.message-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.astra-workspace[data-theme="dark"] .composer-attach,.astra-workspace[data-theme="dark"] .composer-file-list>span,.astra-workspace[data-theme="dark"] .message-attachments>span{background:#28243f;border-color:#413b68;color:#c3bcff}
