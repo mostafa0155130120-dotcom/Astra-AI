@@ -144,7 +144,7 @@ async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_d
     if purpose == "astra-login":
         access_token = await complete_google_login(code, state, db)
         return RedirectResponse(
-            url=settings.frontend_url.rstrip("/") + "/#astra_token=" + access_token,
+            url=settings.frontend_url.rstrip("/") + "/#astra_token=" + access_token + "&astra_state=" + state,
             status_code=303,
         )
     if purpose == "gmail-connect":
