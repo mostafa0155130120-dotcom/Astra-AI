@@ -180,26 +180,39 @@ def _search_google_news_rss(query: str) -> list[dict]:
 
 
 def _search_sync(query: str) -> list[dict]:
+    primary = []
     primary_error = None
     try:
-        primary = DDGS(timeout=7).text(query, max_results=MAX_RESULTS + 4, backend="auto") or []
-        normalized = [item for raw in primary if isinstance(raw, dict)
-                      for item in [_normalize_result({"title": raw.get("title"), "url": raw.get("href") or raw.get("url"),
-                                                     "snippet": raw.get("body") or raw.get("snippet"),
-                                                     "published_at": raw.get("published") or raw.get("date"),
-                                                     "provider": "ddgs"})] if item]
-        if normalized and not is_freshness_query(query):
-            return normalized
-        rss = _search_google_news_rss(query)
-        return normalized + rss
+        raw_results = DDGS(timeout=7).text(query, max_results=MAX_RESULTS + 4, backend="auto") or []
+        primary = [
+            item
+            for raw in raw_results
+            if isinstance(raw, dict)
+            for item in [_normalize_result({
+                "title": raw.get("title"),
+                "url": raw.get("href") or raw.get("url"),
+                "snippet": raw.get("body") or raw.get("snippet"),
+                "published_at": raw.get("published") or raw.get("date"),
+                "provider": "ddgs",
+            })]
+            if item
+        ]
     except Exception as exc:
         primary_error = exc
+
+    # Freshness searches deliberately supplement metasearch with dated news results.
+    # If RSS is unavailable, keep valid primary results rather than discarding them.
     try:
-        return _search_google_news_rss(query)
+        rss_results = _search_google_news_rss(query) if (is_freshness_query(query) or not primary) else []
     except Exception:
-        if primary_error:
-            raise RuntimeError("All configured live search providers failed") from primary_error
-        raise
+        rss_results = []
+
+    combined = primary + rss_results
+    if combined:
+        return combined
+    if primary_error:
+        raise RuntimeError("All configured live search providers failed") from primary_error
+    return []
 
 
 def _cache_ttl(query: str) -> int:
