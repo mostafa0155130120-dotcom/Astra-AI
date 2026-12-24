@@ -50,3 +50,17 @@ def test_requested_task_plans_are_persisted_automatically():
     assert should_persist_task_plan("فكرني أخلص مشروع الداتا بكرة")
     assert not should_persist_task_plan("Should I create tasks for this?")
     assert not should_persist_task_plan("Don't create tasks for this plan")
+
+
+def test_agent_router_selects_task_and_memory_from_conversational_requests():
+    from app.agents.graph import route
+
+    assert route("Remind me to submit the database assignment tomorrow") == "task"
+    assert route("Remember that I prefer concise answers") == "memory"
+    assert route("خلي بالك إن عندي امتحان الخميس") == "memory"
+
+
+def test_user_requested_week_plan_is_persisted_but_ambiguous_action_plan_is_not():
+    assert should_persist_task_plan("Plan my study week")
+    assert should_persist_task_plan("Make me a study plan for two weeks")
+    assert not should_persist_task_plan("Research this topic and create an action plan")
