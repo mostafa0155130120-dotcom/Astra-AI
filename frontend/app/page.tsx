@@ -1,7 +1,7 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 
-type Message = { role: "user" | "assistant"; content: string };
+type Message = { role: "user" | "assistant"; content: string; attachments?: string[] };
 type ConversationItem = { id: number; title: string; created_at?: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
 type TaskItem = { id: number; description: string; status: string; priority: number };
@@ -29,6 +29,7 @@ export default function Home() {
   const [theme,setTheme] = useState<"light"|"dark">("light");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
+  const [selectedFiles,setSelectedFiles] = useState<File[]>([]);
   const [documentNotice,setDocumentNotice] = useState("");
   const [tasks,setTasks] = useState<TaskItem[]>([]);
   const [taskDraft,setTaskDraft] = useState("");
@@ -92,7 +93,7 @@ export default function Home() {
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Could not load this conversation");
       setConversationId(id);
-      setMessages(Array.isArray(data) ? data.map((item: any) => ({ role: item.role, content: item.content })) : []);
+      setMessages(Array.isArray(data) ? data.map((item: any) => ({ role: item.role, content: item.content, attachments: (item.attachment_ids || []).map((id: number) => documents.find(doc => doc.id === id)?.filename || ("File #" + id)) })) : []);
       setSidebarOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load this conversation");
@@ -177,10 +178,13 @@ export default function Home() {
   }
 
   async function send(e: FormEvent) {
-    e.preventDefault(); if(!input.trim() || busy) return;
-    const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
+    e.preventDefault(); if((!input.trim() && selectedFiles.length===0) || busy) return;
+    const message=input.trim() || "Please review the attached file(s) and help me with them."; const filesToSend=[...selectedFiles];
+    setInput(""); setSelectedFiles([]); setMessages(m=>[...m,{role:"user",content:message,attachments:filesToSend.map(file=>file.name)}]); setBusy(true); setUploading(filesToSend.length>0); setError("");
     try {
-      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
+      const attachmentIds:number[]=[];
+      for (const file of filesToSend) { const form=new FormData(); form.append("file",file); const uploadRes=await fetch("/api/documents",{method:"POST",headers:{Authorization:"Bearer "+token},body:form}); const uploaded=await readApiResponse(uploadRes); if(!uploadRes.ok) throw new Error(uploaded.detail || ("Could not upload "+file.name)); attachmentIds.push(uploaded.id); setDocuments(items=>[{id:uploaded.id,filename:uploaded.filename,file_type:uploaded.file_type,chunk_count:uploaded.chunk_count},...items]); }
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,attachment_ids:attachmentIds})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
       setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
       try {
@@ -190,7 +194,7 @@ export default function Home() {
         // A sidebar refresh must not turn a successful chat response into a failed send.
       }
     } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setError(err instanceof Error ? err.message : "Something went wrong"); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setUploading(false); }
   }
 
   return <main className="astra-workspace" data-theme={theme}>
@@ -230,9 +234,9 @@ export default function Home() {
           <button type="button" onClick={()=>setInput("ساعدني في كتابة كود Python نظيف مع شرح الخطوات.")}><span className="starter-icon">⌘</span><span><strong>Write or debug code</strong><small>Build and solve technical problems</small></span><span className="starter-arrow">↗</span></button>
           <button type="button" onClick={()=>setInput("لخص المستندات المرفوعة واذكر أهم النقاط.")}><span className="starter-icon">▤</span><span><strong>Work with documents</strong><small>Ask questions about your files</small></span><span className="starter-arrow">↗</span></button>
           <button type="button" onClick={()=>setInput("ساعدني أنظم مهامي وأحدد الأولويات.")}><span className="starter-icon">✓</span><span><strong>Organize your work</strong><small>Plan tasks and next steps</small></span><span className="starter-arrow">↗</span></button>
-        </div></div>:<div className="conversation-messages">{messages.map((m,i)=><article key={i} dir="auto" className={"conversation-message "+m.role}>{m.role==="assistant"&&<div className="assistant-avatar">✦</div>}<div className="message-bubble">{m.content}</div></article>)}{busy&&<div className="conversation-message assistant"><div className="assistant-avatar">✦</div><div className="message-bubble typing-message"><i></i><i></i><i></i></div></div>}</div>}
+        </div></div>:<div className="conversation-messages">{messages.map((m,i)=><article key={i} dir="auto" className={"conversation-message "+m.role}>{m.role==="assistant"&&<div className="assistant-avatar">✦</div>}<div className="message-bubble">{m.content}{m.attachments?.length ? <div className="message-attachments">{m.attachments.map((name,index)=><span key={index}>▤ {name}</span>)}</div> : null}</div></article>)}{busy&&<div className="conversation-message assistant"><div className="assistant-avatar">✦</div><div className="message-bubble typing-message"><i></i><i></i><i></i></div></div>}</div>}
       </div></section>
-      <div className="composer-area">{error&&<div className="workspace-error" role="alert" dir="auto">{error}</div>}<form className="workspace-composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra…" aria-label="Message Astra" disabled={!token||busy}/><button type="submit" disabled={busy||!input.trim()||!token} aria-label="Send message">{busy?"…":"↑"}</button></form><div className="composer-caption">Astra can make mistakes. Check important information.</div></div>
+      <div className="composer-area">{error&&<div className="workspace-error" role="alert" dir="auto">{error}</div>}<form className="workspace-composer" onSubmit={send}><label className="composer-attach" title="Attach files">＋<input type="file" multiple accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e=>setSelectedFiles(items=>[...items,...Array.from(e.target.files||[])].slice(0,10))} disabled={!token||busy||uploading}/></label><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra…" aria-label="Message Astra" disabled={!token||busy}/><button type="submit" disabled={busy||(!input.trim()&&selectedFiles.length===0)||!token} aria-label="Send message">{busy||uploading?"…":"↑"}</button></form>{selectedFiles.length>0&&<div className="composer-file-list">{selectedFiles.map((file,index)=><span key={`${file.name}-${index}`}>▤ {file.name}<button type="button" onClick={()=>setSelectedFiles(items=>items.filter((_,i)=>i!==index))} aria-label={`Remove ${file.name}`}>×</button></span>)}</div>}<div className="composer-caption">Astra can make mistakes. Check important information.</div></div>
     </section>
   </main>;
 }
