@@ -145,7 +145,7 @@ def route(state: AstraState | str) -> str:
         return "task"
 
     # Explicit memory commands outrank incidental mailbox mentions.
-    if re.match(r"^(remember|save this|store this|احفظ|افتكر|سجل عندك)\b", text):
+    if re.match(r"^(remember|save this|store this|keep in mind|احفظ|افتكر|سجل عندك|خلي بالك|خلّي بالك)\b", text):
         return "memory"
     if text.startswith("tell me about ") or text in {"update my profile", "update my account"}:
         return "general"
