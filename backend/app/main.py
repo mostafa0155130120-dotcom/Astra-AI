@@ -488,15 +488,19 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
     raw = await file.read(10 * 1024 * 1024 + 1)
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
-    chunks = []
+
+    chunks: list[dict] = []
     try:
         if suffix == ".pdf":
             reader = PdfReader(BytesIO(raw))
             if reader.is_encrypted:
                 raise HTTPException(status_code=400, detail="Password-protected PDFs are not supported")
             pages = [(i + 1, _extract_pdf_page_text(page)) for i, page in enumerate(reader.pages)]
+            chunks = chunk_document_pages(pages)
         elif suffix == ".docx":
-            pages = [(None, _extract_docx_text(raw))]
+            chunks = chunk_document_pages([(None, _extract_docx_text(raw))])
+        elif suffix == ".txt":
+            chunks = chunk_document_pages([(None, _decode_text_bytes(raw))])
         elif suffix == ".csv":
             csv_text = _decode_text_bytes(raw)
             rows = list(csv.reader(StringIO(csv_text)))
@@ -514,26 +518,15 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
                     chunks.extend(chunk_table_rows(rows, worksheet.title))
             finally:
                 workbook.close()
-            if not chunks:
-                raise HTTPException(status_code=400, detail="The XLSX workbook is empty.")
-        else:
-            pages = [(None, _decode_text_bytes(raw))]
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Document extraction failed for upload")
         raise HTTPException(status_code=400, detail="Could not read this file. Check that it is a valid, text-based document.")
-    chunks = []
-    for page_no, page_text in pages:
-        if suffix == ".csv":
-            chunks.extend((page_no, row) for row in page_text.splitlines() if row.strip())
-            continue
-        cleaned = clean_extracted_text(page_text)
-        for start in range(0, len(cleaned), 900):
-            piece = cleaned[start:start + 1100]
-            if len(piece.strip()) >= 20:
-                chunks.append((page_no, piece))
+
     if not chunks:
         raise HTTPException(status_code=400, detail="No readable text found. Scanned PDFs need OCR before upload.")
+
     # Keep request latency bounded for large uploads; the authenticated backfill endpoint handles the remainder.
     vectors = await embed_texts([chunk["content"] for chunk in chunks[:256]], task_type="RETRIEVAL_DOCUMENT")
     doc = UserDocument(user_id=user.id, filename=filename, file_type=suffix[1:], chunk_count=len(chunks))
@@ -560,6 +553,7 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
         "embedded_chunk_count": len(vectors or []),
         "message": "Document indexed successfully",
     }
+
 
 @app.get("/documents")
 async def list_documents(
