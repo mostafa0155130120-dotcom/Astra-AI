@@ -30,6 +30,7 @@ export default function Home() {
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [selectedFiles,setSelectedFiles] = useState<File[]>([]);
+  const [pendingAttachmentIds,setPendingAttachmentIds] = useState<number[]>([]);
   const [documentNotice,setDocumentNotice] = useState("");
   const [tasks,setTasks] = useState<TaskItem[]>([]);
   const [taskDraft,setTaskDraft] = useState("");
@@ -182,18 +183,18 @@ export default function Home() {
     const message=input.trim() || "Please review the attached file(s) and help me with them."; const filesToSend=[...selectedFiles];
     setInput(""); setSelectedFiles([]); setMessages(m=>[...m,{role:"user",content:message,attachments:filesToSend.map(file=>file.name)}]); setBusy(true); setUploading(filesToSend.length>0); setError("");
     try {
-      const attachmentIds:number[]=[];
-      for (const file of filesToSend) { const form=new FormData(); form.append("file",file); const uploadRes=await fetch("/api/documents",{method:"POST",headers:{Authorization:"Bearer "+token},body:form}); const uploaded=await readApiResponse(uploadRes); if(!uploadRes.ok) throw new Error(uploaded.detail || ("Could not upload "+file.name)); attachmentIds.push(uploaded.id); setDocuments(items=>[{id:uploaded.id,filename:uploaded.filename,file_type:uploaded.file_type,chunk_count:uploaded.chunk_count},...items]); }
+      const attachmentIds:number[]=[...pendingAttachmentIds];
+      for (const file of filesToSend) { const form=new FormData(); form.append("file",file); const uploadRes=await fetch("/api/documents",{method:"POST",headers:{Authorization:"Bearer "+token},body:form}); const uploaded=await readApiResponse(uploadRes); if(!uploadRes.ok) throw new Error(uploaded.detail || ("Could not upload "+file.name)); attachmentIds.push(uploaded.id); setPendingAttachmentIds([...attachmentIds]); setDocuments(items=>[{id:uploaded.id,filename:uploaded.filename,file_type:uploaded.file_type,chunk_count:uploaded.chunk_count},...items]); }
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,attachment_ids:attachmentIds})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
-      setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
+      setPendingAttachmentIds([]); setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
       try {
         const chatsRes = await fetch("/api/conversations", { headers: { Authorization: "Bearer " + token } });
         if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
       } catch {
         // A sidebar refresh must not turn a successful chat response into a failed send.
       }
-    } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setSelectedFiles(filesToSend); setError(err instanceof Error ? err.message : "Something went wrong"); }
+    } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setSelectedFiles(filesToSend.slice(pendingAttachmentIds.length)); setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); setUploading(false); }
   }
 
