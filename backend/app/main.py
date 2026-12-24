@@ -1223,12 +1223,25 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         owned_ids = set(await db.scalars(select(UserDocument.id).where(UserDocument.user_id == user.id, UserDocument.id.in_(requested_attachment_ids))))
         if owned_ids != set(requested_attachment_ids):
             raise HTTPException(status_code=404, detail="One or more attached files were not found in this workspace")
-    inherited_attachment_ids = set()
+    inherited_attachment_ids = []
+    inherited_seen = set()
     if payload.conversation_id:
-        prior_attachment_rows = await db.scalars(select(Message.attachment_ids).where(Message.conversation_id == conversation.id, Message.role == "user").order_by(Message.id.desc()).limit(12))
+        prior_attachment_rows = await db.scalars(
+            select(Message.attachment_ids)
+            .where(Message.conversation_id == conversation.id, Message.role == "user")
+            .order_by(Message.id.desc())
+            .limit(12)
+        )
         for ids in prior_attachment_rows:
-            inherited_attachment_ids.update(item for item in (ids or []) if isinstance(item, int))
-    active_attachment_ids = requested_attachment_ids or sorted(inherited_attachment_ids)
+            for item in (ids or []):
+                if isinstance(item, int) and item not in inherited_seen:
+                    inherited_seen.add(item)
+                    inherited_attachment_ids.append(item)
+                    if len(inherited_attachment_ids) >= 10:
+                        break
+            if len(inherited_attachment_ids) >= 10:
+                break
+    active_attachment_ids = requested_attachment_ids or inherited_attachment_ids
     run = AgentRun(user_id=user.id, conversation_id=conversation.id, agent="supervisor", status="running", input_text=payload.message)
     db.add(run)
     current_message = Message(conversation_id=conversation.id, role="user", content=payload.message, attachment_ids=requested_attachment_ids)
