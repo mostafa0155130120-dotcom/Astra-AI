@@ -141,6 +141,37 @@ def build_google_login_url() -> str:
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 
 
+def _verify_google_identity_token(id_token: str, jwks: dict, client_id: str, expected_nonce: str) -> dict:
+    """Verify Google's RS256 ID token against Google's published signing keys."""
+    try:
+        header = jwt.get_unverified_header(id_token)
+        if header.get("alg") != "RS256" or not header.get("kid"):
+            raise ValueError("Unsupported Google ID token signing header")
+        key_data = next(
+            (item for item in jwks.get("keys", []) if item.get("kid") == header["kid"]),
+            None,
+        )
+        if not key_data:
+            raise ValueError("Google signing key was not found")
+        signing_key = jwt.PyJWK.from_dict(key_data).key
+        claims = jwt.decode(
+            id_token,
+            signing_key,
+            algorithms=["RS256"],
+            audience=client_id,
+            issuer=["accounts.google.com", "https://accounts.google.com"],
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Google identity token verification failed") from exc
+    if claims.get("nonce") != expected_nonce:
+        raise HTTPException(status_code=401, detail="Google identity token nonce did not match")
+    if claims.get("email_verified") is not True:
+        raise HTTPException(status_code=403, detail="Use a Google account with a verified email address")
+    if not claims.get("email") or not claims.get("sub"):
+        raise HTTPException(status_code=401, detail="Google did not provide a verified account identity")
+    return claims
+
+
 async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
     """Verify Google's OIDC identity and issue the existing Astra access token."""
     client_id, client_secret, redirect_uri = _oauth_config()
@@ -162,31 +193,14 @@ async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
         id_token = token_response.json().get("id_token")
         if not id_token:
             raise HTTPException(status_code=502, detail="Google did not return an identity token")
-        verification = await client.get(
-            "https://oauth2.googleapis.com/tokeninfo", params={"id_token": id_token}
+        keys_response = await client.get("https://www.googleapis.com/oauth2/v3/certs")
+        if keys_response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Could not retrieve Google's signing keys")
+        identity = _verify_google_identity_token(
+            id_token, keys_response.json(), client_id, state_claims.get("nonce", "")
         )
-        if verification.status_code != 200:
-            raise HTTPException(status_code=401, detail="Google identity verification failed")
-        identity = verification.json()
 
-    if identity.get("aud") != client_id or identity.get("iss") not in {
-        "accounts.google.com", "https://accounts.google.com"
-    }:
-        raise HTTPException(status_code=401, detail="Google identity token has an invalid audience or issuer")
-    if identity.get("nonce") != state_claims.get("nonce"):
-        raise HTTPException(status_code=401, detail="Google identity token nonce did not match")
-    try:
-        expires_at = int(identity.get("exp", "0"))
-    except (TypeError, ValueError):
-        expires_at = 0
-    if expires_at <= int(datetime.now(timezone.utc).timestamp()):
-        raise HTTPException(status_code=401, detail="Google identity token has expired")
-    if str(identity.get("email_verified", "")).lower() not in {"true", "1"}:
-        raise HTTPException(status_code=403, detail="Use a Google account with a verified email address")
-    email = str(identity.get("email", "")).strip().lower()
-    if not email or not identity.get("sub"):
-        raise HTTPException(status_code=401, detail="Google did not provide a verified account identity")
-
+    email = str(identity["email"]).strip().lower()
     user = await db.scalar(select(User).where(User.email == email))
     if user is None:
         user = User(email=email, password_hash=hash_password(__import__("secrets").token_urlsafe(48)))
