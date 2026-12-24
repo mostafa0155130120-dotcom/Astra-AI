@@ -94,6 +94,7 @@ export default function Home() {
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Could not load this conversation");
       setConversationId(id);
+      setPendingAttachmentIds([]); setSelectedFiles([]);
       setMessages(Array.isArray(data) ? data.map((item: any) => ({ role: item.role, content: item.content, attachments: (item.attachment_ids || []).map((id: number) => documents.find(doc => doc.id === id)?.filename || ("File #" + id)) })) : []);
       setSidebarOpen(false);
     } catch (err) {
@@ -202,7 +203,7 @@ export default function Home() {
   return <main className="astra-workspace" data-theme={theme}>
     <aside className={"workspace-sidebar"+(sidebarOpen?" is-open":"")}>
       <div className="sidebar-brand"><span className="brand-symbol">✦</span><span>ASTRA<span className="brand-accent">.AI</span></span></div>
-      <button className="new-chat-button" type="button" onClick={()=>{setMessages([]);setConversationId(undefined);setError("");setSidebarOpen(false);}}>＋ <span>New chat</span></button>
+      <button className="new-chat-button" type="button" onClick={()=>{setMessages([]);setConversationId(undefined);setPendingAttachmentIds([]);setSelectedFiles([]);setError("");setSidebarOpen(false);}}>＋ <span>New chat</span></button>
 
       <div className="sidebar-section chat-history-section">
         <div className="section-heading"><span>RECENT CHATS</span><span className="section-count">{conversations.length}</span></div>
