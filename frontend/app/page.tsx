@@ -2,6 +2,7 @@
 import { FormEvent, useEffect, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
+type ConversationItem = { id: number; title: string; created_at?: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
@@ -24,6 +25,8 @@ export default function Home() {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [conversationId,setConversationId] = useState<number|undefined>();
+  const [conversations,setConversations] = useState<ConversationItem[]>([]);
+  const [theme,setTheme] = useState<"light"|"dark">("light");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
@@ -35,14 +38,16 @@ export default function Home() {
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, tasksRes, memoriesRes] = await Promise.all([
+    const [docsRes, tasksRes, memoriesRes, chatsRes] = await Promise.all([
       fetch("/api/documents", { headers }),
       fetch("/api/tasks", { headers }),
       fetch("/api/memories", { headers }),
+      fetch("/api/conversations", { headers }),
     ]);
     if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
     if (tasksRes.ok) setTasks(await readApiResponse(tasksRes));
     if (memoriesRes.ok) setMemories(await readApiResponse(memoriesRes));
+    if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
   }
 
   useEffect(() => {
@@ -74,6 +79,27 @@ export default function Home() {
     startGuestSession();
     return () => { active = false; };
   }, []);
+
+
+  async function openConversation(id: number) {
+    if (!token || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/conversations/" + id + "/messages", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await readApiResponse(res);
+      if (!res.ok) throw new Error(data.detail || "Could not load this conversation");
+      setConversationId(id);
+      setMessages(Array.isArray(data) ? data.map((item: any) => ({ role: item.role, content: item.content })) : []);
+      setSidebarOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load this conversation");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function uploadDocument(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -157,14 +183,25 @@ export default function Home() {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
       setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
-    } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
+      try {
+        const chatsRes = await fetch("/api/conversations", { headers: { Authorization: "Bearer " + token } });
+        if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
+      } catch {
+        // A sidebar refresh must not turn a successful chat response into a failed send.
+      }
+    } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
   }
 
-  return <main className="astra-workspace">
+  return <main className="astra-workspace" data-theme={theme}>
     <aside className={"workspace-sidebar"+(sidebarOpen?" is-open":"")}>
       <div className="sidebar-brand"><span className="brand-symbol">✦</span><span>ASTRA<span className="brand-accent">.AI</span></span></div>
       <button className="new-chat-button" type="button" onClick={()=>{setMessages([]);setConversationId(undefined);setError("");setSidebarOpen(false);}}>＋ <span>New chat</span></button>
+
+      <div className="sidebar-section chat-history-section">
+        <div className="section-heading"><span>RECENT CHATS</span><span className="section-count">{conversations.length}</span></div>
+        {conversations.length===0?<p className="sidebar-empty">Your conversations will appear here.</p>:<ul className="sidebar-list">{conversations.slice(0,12).map(chat=><li key={chat.id}><button type="button" className={"chat-history-item"+(conversationId===chat.id?" is-active":"")} onClick={()=>openConversation(chat.id)} disabled={busy}><span className="list-icon">◷</span><span className="list-text" title={chat.title}>{chat.title}</span></button></li>)}</ul>}
+      </div>
       <div className="sidebar-section">
         <div className="section-heading"><span>YOUR FILES</span><span className="section-count">{documents.length}</span></div>
         <label className="sidebar-upload"><span>{uploading?"Uploading…":"＋ Upload a document"}</span><input type="file" accept=".pdf,.docx,.txt,.csv,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading||!token}/></label>
@@ -186,7 +223,7 @@ export default function Home() {
     </aside>
     {sidebarOpen&&<button type="button" className="sidebar-backdrop" aria-label="Close sidebar" onClick={()=>setSidebarOpen(false)}/>}
     <section className="workspace-main">
-      <header className="workspace-topbar"><div className="topbar-left"><button type="button" className="mobile-menu-button" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle workspace sidebar">☰</button><div><div className="topbar-title">Astra Assistant</div><div className="topbar-subtitle">Your personal AI workspace</div></div></div><div className="topbar-status"><span className="online-indicator"></span>{token?"Online":"Connecting…"}</div></header>
+      <header className="workspace-topbar"><div className="topbar-left"><button type="button" className="mobile-menu-button" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle workspace sidebar">☰</button><div><div className="topbar-title">Astra Assistant</div><div className="topbar-subtitle">Your personal AI workspace</div></div></div><div className="topbar-actions"><button type="button" className="theme-toggle" onClick={()=>setTheme(t=>t==="light"?"dark":"light")} aria-label={theme==="light"?"Switch to dark mode":"Switch to light mode"} title={theme==="light"?"Dark mode":"Light mode"}>{theme==="light"?"☾":"☀"}</button><div className="topbar-status"><span className="online-indicator"></span>{token?"Online":"Connecting…"}</div></div></header>
       <section className="conversation-scroll"><div className="conversation-inner">
         {messages.length===0?<div className="welcome-screen"><div className="welcome-mark">✦</div><div className="welcome-eyebrow">ONE ASSISTANT. MANY CAPABILITIES.</div><h1>What can I help you with?</h1><p className="welcome-description">Ask anything, work with your documents, explore ideas, or organize your day. Astra will take care of the right approach.</p><div className="starter-grid">
           <button type="button" onClick={()=>setInput("ابحث عن أحدث أخبار الذكاء الاصطناعي مع المصادر.")}><span className="starter-icon">⌕</span><span><strong>Research a topic</strong><small>Find information and sources</small></span><span className="starter-arrow">↗</span></button>
