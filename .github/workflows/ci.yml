@@ -1,6 +1,4 @@
 name: CI
-permissions:
-  contents: read
 on:
   push:
     branches: [main, feat/free-live-research, feat/browser-safe-page-fetch, feat/agent-collaboration, feat/advanced-agent-orchestration, feat/auth-and-intent-driven-memory-tasks]
