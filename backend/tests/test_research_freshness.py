@@ -53,3 +53,12 @@ def test_news_rss_fallback_is_used_when_primary_provider_fails(monkeypatch):
     }])
     results = research._search_sync("latest AI news")
     assert results[0]["provider"] == "google_news_rss"
+
+def test_normalize_result_preserves_rss_publisher_domain():
+    item = research._normalize_result({
+        "title": "Publisher story",
+        "url": "https://news.google.com/rss/articles/example",
+        "domain": "publisher.example",
+        "snippet": "Story text",
+    })
+    assert item["domain"] == "publisher.example"
