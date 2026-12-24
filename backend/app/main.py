@@ -20,7 +20,7 @@ from app.agents.embeddings import embed_texts, embeddings_enabled
 from app.agents.document_intelligence import chunk_document_pages, chunk_table_rows, chunk_text_blocks
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
-from app.integrations.gmail import (build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
+from app.integrations.gmail import (build_authorization_url, complete_oauth, build_google_login_url, complete_google_login, oauth_state_purpose, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
 from app.agents.tool_registry import get_tool_policy, can_execute_automatically
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -131,11 +131,26 @@ async def gmail_connect(user: User = Depends(current_user)):
     return {"authorization_url": build_authorization_url(user.id)}
 
 
+@app.get("/auth/google")
+async def google_login():
+    """Return the Google OpenID Connect authorization URL for the sign-in screen."""
+    return {"authorization_url": build_google_login_url()}
+
+
 @app.get("/integrations/gmail/callback")
 async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_db)):
-    """OAuth redirect endpoint. The signed, expiring state binds the callback to its user."""
-    await complete_oauth(code, state, db)
-    return RedirectResponse(url=settings.frontend_url.rstrip('/') + '/?gmail=connected', status_code=303)
+    """Shared Google OAuth callback for Astra sign-in and the separate Gmail integration."""
+    purpose = oauth_state_purpose(state)
+    if purpose == "astra-login":
+        access_token = await complete_google_login(code, state, db)
+        return RedirectResponse(
+            url=settings.frontend_url.rstrip("/") + "/#astra_token=" + access_token,
+            status_code=303,
+        )
+    if purpose == "gmail-connect":
+        await complete_oauth(code, state, db)
+        return RedirectResponse(url=settings.frontend_url.rstrip("/") + "/?gmail=connected", status_code=303)
+    raise HTTPException(status_code=400, detail="Invalid or expired Google OAuth state")
 
 
 @app.get("/integrations/gmail/status")
