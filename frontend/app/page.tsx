@@ -56,8 +56,15 @@ export default function Home() {
         const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
         const callbackToken = fragment.get("astra_token");
         if (callbackToken) {
-          sessionStorage.setItem("astra_access_token", callbackToken);
+          const callbackState = fragment.get("astra_state");
+          const expectedState = sessionStorage.getItem("astra_oauth_state");
           window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          sessionStorage.removeItem("astra_oauth_state");
+          if (!callbackState || !expectedState || callbackState !== expectedState) {
+            setAuthError("Google sign-in could not be verified in this browser. Please try again.");
+            return;
+          }
+          sessionStorage.setItem("astra_access_token", callbackToken);
         }
         const savedToken = callbackToken || sessionStorage.getItem("astra_access_token");
         if (!savedToken) return;
@@ -108,6 +115,9 @@ export default function Home() {
       const res = await fetch("/api/auth/google");
       const data = await readApiResponse(res);
       if (!res.ok || !data.authorization_url) throw new Error(data.detail || "Google sign-in is not configured yet");
+      const state = new URL(data.authorization_url).searchParams.get("state");
+      if (!state) throw new Error("Google returned an invalid sign-in request");
+      sessionStorage.setItem("astra_oauth_state", state);
       window.location.assign(data.authorization_url);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Could not start Google sign-in");
