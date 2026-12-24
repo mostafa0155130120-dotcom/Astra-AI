@@ -183,8 +183,12 @@ export default function Home() {
       const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
       setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
-      const chatsRes = await fetch("/api/conversations", { headers: { Authorization: "Bearer " + token } });
-      if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
+      try {
+        const chatsRes = await fetch("/api/conversations", { headers: { Authorization: "Bearer " + token } });
+        if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
+      } catch {
+        // A sidebar refresh must not turn a successful chat response into a failed send.
+      }
     } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
   }
