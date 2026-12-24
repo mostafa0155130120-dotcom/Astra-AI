@@ -31,6 +31,7 @@ export default function Home() {
   const [taskDraft,setTaskDraft] = useState("");
   const [memories,setMemories] = useState<MemoryItem[]>([]);
   const [memoryDraft,setMemoryDraft] = useState("");
+  const [sidebarOpen,setSidebarOpen] = useState(false);
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
@@ -160,51 +161,41 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
-  return <main className="shell">
-    <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
-    <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
-    <section className="layout">
-      <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
-        {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
-        <section className="documents-panel">
-          <div className="documents-heading"><strong>My Documents</strong><span>{documents.length} files</span></div>
-          <label className="upload-control">
-            <span>{uploading ? "Uploading..." : "＋ Upload PDF / DOCX / TXT / CSV"}</span>
-            <input type="file" accept=".pdf,.docx,.txt,.csv,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading} />
-          </label>
-          <button type="button" className="summary-control" onClick={()=>{setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
-          {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
-          {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}><span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small><button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
-          <p className="document-hint">Files are private to this guest session. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
-        </section>
-        <section style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12,padding:"12px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
-          <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
-            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><strong>Tasks</strong><small>{tasks.filter(t=>t.status!=="completed").length} pending</small></div>
-            <form onSubmit={addTask} style={{display:"flex",gap:6}}>
-              <input value={taskDraft} onChange={e=>setTaskDraft(e.target.value)} placeholder="Add a task..." aria-label="New task" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #343148",background:"#171625",color:"white"}} />
-              <button disabled={!taskDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Add</button>
-            </form>
-            <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
-              {tasks.slice(0,5).map(task=><li key={task.id} style={{display:"flex",alignItems:"center",gap:7,fontSize:13}}><button type="button" onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id} style={{border:0,background:"transparent",color:task.status==="completed"?"#70c99b":"#b7b1d5",cursor:"pointer"}}>{task.status==="completed"?"✓":"○"}</button><span dir="auto" style={{textDecoration:task.status==="completed"?"line-through":"none",opacity:task.status==="completed" ? 0.55 : 1}}>{task.description}</span></li>)}
-            </ul>
-          </div>
-          <div style={{background:"rgba(255,255,255,.035)",border:"1px solid rgba(255,255,255,.08)",borderRadius:12,padding:12}}>
-            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><strong>Memory</strong><small>{memories.length} saved</small></div>
-            <form onSubmit={addMemory} style={{display:"flex",gap:6}}>
-              <input value={memoryDraft} onChange={e=>setMemoryDraft(e.target.value)} placeholder="Save something..." aria-label="New memory" style={{minWidth:0,flex:1,padding:8,borderRadius:7,border:"1px solid #343148",background:"#171625",color:"white"}} />
-              <button disabled={!memoryDraft.trim()} style={{padding:"8px 10px",borderRadius:7,border:0,background:"#8175e8",color:"white"}}>Save</button>
-            </form>
-            <ul style={{listStyle:"none",padding:0,margin:"8px 0 0",display:"grid",gap:6}}>
-              {memories.slice(0,4).map(memory=><li key={memory.id} style={{display:"flex",alignItems:"start",gap:7,fontSize:13}}><span dir="auto" style={{flex:1}}>{memory.content}</span><button type="button" onClick={()=>removeMemory(memory.id)} aria-label={"Delete memory "+memory.id} style={{border:0,background:"transparent",color:"#b7b1d5",cursor:"pointer"}}>×</button></li>)}
-            </ul>
-          </div>
-        </section>
-        <div className="selected-agent">Astra automatically chooses the right capabilities for each request.</div>
-        <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
-        <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || !input.trim()}>{busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
-        </>}
-        {error&&<div className="error" dir="auto">{error}</div>}
-      </section>
+  return <main className="astra-workspace">
+    <aside className={"workspace-sidebar"+(sidebarOpen?" is-open":"")}>
+      <div className="sidebar-brand"><span className="brand-symbol">✦</span><span>ASTRA<span className="brand-accent">.AI</span></span></div>
+      <button className="new-chat-button" type="button" onClick={()=>{setMessages([]);setConversationId(undefined);setError("");setSidebarOpen(false);}}>＋ <span>New chat</span></button>
+      <div className="sidebar-section">
+        <div className="section-heading"><span>YOUR FILES</span><span className="section-count">{documents.length}</span></div>
+        <label className="sidebar-upload"><span>{uploading?"Uploading…":"＋ Upload a document"}</span><input type="file" accept=".pdf,.docx,.txt,.csv,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading||!token}/></label>
+        {documents.length===0?<p className="sidebar-empty">PDF, DOCX, TXT and CSV files</p>:<ul className="sidebar-list file-items">{documents.map(doc=><li key={doc.id}><span className="list-icon">▤</span><span className="list-text" title={doc.filename}>{doc.filename}</span><button type="button" className="icon-action" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
+        {documentNotice&&<p className="sidebar-notice" dir="auto">{documentNotice}</p>}
+        {documents.length>0&&<button className="sidebar-text-button" type="button" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize documents</button>}
+      </div>
+      <div className="sidebar-section workspace-tools">
+        <div className="section-heading"><span>TASKS</span><span className="section-count">{tasks.filter(t=>t.status!=="completed").length}</span></div>
+        <form className="sidebar-inline-form" onSubmit={addTask}><input value={taskDraft} onChange={e=>setTaskDraft(e.target.value)} placeholder="Add a task…" aria-label="New task"/><button disabled={!taskDraft.trim()||!token} aria-label="Add task">＋</button></form>
+        {tasks.length===0?<p className="sidebar-empty">Your tasks will appear here.</p>:<ul className="sidebar-list">{tasks.slice(0,6).map(task=><li key={task.id}><button type="button" className={"task-check"+(task.status==="completed"?" is-done":"")} onClick={()=>completeTask(task.id)} disabled={task.status==="completed"} aria-label={"Complete task "+task.id}>{task.status==="completed"?"✓":"○"}</button><span className={"list-text"+(task.status==="completed"?" is-done":"")}>{task.description}</span></li>)}</ul>}
+      </div>
+      <div className="sidebar-section workspace-tools memory-section">
+        <div className="section-heading"><span>MEMORY</span><span className="section-count">{memories.length}</span></div>
+        <form className="sidebar-inline-form" onSubmit={addMemory}><input value={memoryDraft} onChange={e=>setMemoryDraft(e.target.value)} placeholder="Save a memory…" aria-label="New memory"/><button disabled={!memoryDraft.trim()||!token} aria-label="Save memory">＋</button></form>
+        {memories.length===0?<p className="sidebar-empty">Saved notes stay in this workspace.</p>:<ul className="sidebar-list">{memories.slice(0,5).map(memory=><li key={memory.id}><span className="list-icon">◉</span><span className="list-text" title={memory.content}>{memory.content}</span><button type="button" className="icon-action" onClick={()=>removeMemory(memory.id)} aria-label={"Delete memory "+memory.id}>×</button></li>)}</ul>}
+      </div>
+      <div className="sidebar-footer"><span className="online-indicator"></span><span>{token?"Workspace ready":"Connecting to Astra…"}</span><span className="guest-label">GUEST</span></div>
+    </aside>
+    {sidebarOpen&&<button type="button" className="sidebar-backdrop" aria-label="Close sidebar" onClick={()=>setSidebarOpen(false)}/>}
+    <section className="workspace-main">
+      <header className="workspace-topbar"><div className="topbar-left"><button type="button" className="mobile-menu-button" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle workspace sidebar">☰</button><div><div className="topbar-title">Astra Assistant</div><div className="topbar-subtitle">Your personal AI workspace</div></div></div><div className="topbar-status"><span className="online-indicator"></span>{token?"Online":"Connecting…"}</div></header>
+      <section className="conversation-scroll"><div className="conversation-inner">
+        {messages.length===0?<div className="welcome-screen"><div className="welcome-mark">✦</div><div className="welcome-eyebrow">ONE ASSISTANT. MANY CAPABILITIES.</div><h1>What can I help you with?</h1><p className="welcome-description">Ask anything, work with your documents, explore ideas, or organize your day. Astra will take care of the right approach.</p><div className="starter-grid">
+          <button type="button" onClick={()=>setInput("ابحث عن أحدث أخبار الذكاء الاصطناعي مع المصادر.")}><span className="starter-icon">⌕</span><span><strong>Research a topic</strong><small>Find information and sources</small></span><span className="starter-arrow">↗</span></button>
+          <button type="button" onClick={()=>setInput("ساعدني في كتابة كود Python نظيف مع شرح الخطوات.")}><span className="starter-icon">⌘</span><span><strong>Write or debug code</strong><small>Build and solve technical problems</small></span><span className="starter-arrow">↗</span></button>
+          <button type="button" onClick={()=>setInput("لخص المستندات المرفوعة واذكر أهم النقاط.")}><span className="starter-icon">▤</span><span><strong>Work with documents</strong><small>Ask questions about your files</small></span><span className="starter-arrow">↗</span></button>
+          <button type="button" onClick={()=>setInput("ساعدني أنظم مهامي وأحدد الأولويات.")}><span className="starter-icon">✓</span><span><strong>Organize your work</strong><small>Plan tasks and next steps</small></span><span className="starter-arrow">↗</span></button>
+        </div></div>:<div className="conversation-messages">{messages.map((m,i)=><article key={i} dir="auto" className={"conversation-message "+m.role}>{m.role==="assistant"&&<div className="assistant-avatar">✦</div>}<div className="message-bubble">{m.content}</div></article>)}{busy&&<div className="conversation-message assistant"><div className="assistant-avatar">✦</div><div className="message-bubble typing-message"><i></i><i></i><i></i></div></div>}</div>}
+      </div></section>
+      <div className="composer-area">{error&&<div className="workspace-error" role="alert" dir="auto">{error}</div>}<form className="workspace-composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra…" aria-label="Message Astra" disabled={!token||busy}/><button type="submit" disabled={busy||!input.trim()||!token} aria-label="Send message">{busy?"…":"↑"}</button></form><div className="composer-caption">Astra can make mistakes. Check important information.</div></div>
     </section>
   </main>;
 }
