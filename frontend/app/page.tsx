@@ -53,6 +53,13 @@ export default function Home() {
     let active = true;
     async function restoreSession() {
       try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("auth_error") === "google_cancelled") {
+          setAuthError("Google sign-in was cancelled. You can try again whenever you're ready.");
+          params.delete("auth_error");
+          const query = params.toString();
+          window.history.replaceState({}, document.title, window.location.pathname + (query ? "?" + query : ""));
+        }
         const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
         const callbackToken = fragment.get("astra_token");
         if (callbackToken) {
