@@ -5,18 +5,6 @@ type Message = { role: "user" | "assistant"; content: string };
 type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
 type TaskItem = { id: number; description: string; status: string; priority: number };
 type MemoryItem = { id: number; category: string; content: string };
-const agents = [
-  { id: "auto", label: "✦ Auto", description: "Let Astra choose" },
-  { id: "research", label: "⌕ Research", description: "Research and answers" },
-  { id: "coding", label: "⌘ Coding", description: "Code and debugging" },
-  { id: "rag", label: "▤ RAG", description: "Documents and knowledge" },
-  { id: "task", label: "✓ Tasks", description: "Planning and tasks" },
-  { id: "memory", label: "◉ Memory", description: "Personal memory" },
-  { id: "email", label: "✉ Email", description: "Email assistance" },
-  { id: "data_analyst", label: "▦ Data Analyst", description: "Data analysis" },
-  { id: "browser", label: "◎ Browser", description: "Web browsing" },
-] as const;
-
 async function readApiResponse<T = any>(res: Response): Promise<T> {
   const raw = await res.text();
   try {
@@ -31,15 +19,11 @@ async function readApiResponse<T = any>(res: Response): Promise<T> {
 
 export default function Home() {
   const [token,setToken] = useState("");
-  const [email,setEmail] = useState("");
-  const [password,setPassword] = useState("");
-  const [authMode,setAuthMode] = useState<"login"|"register">("register");
   const [messages,setMessages] = useState<Message[]>([]);
   const [input,setInput] = useState("");
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [conversationId,setConversationId] = useState<number|undefined>();
-  const [selectedAgent,setSelectedAgent] = useState("auto");
   const [documents,setDocuments] = useState<UserDocument[]>([]);
   const [uploading,setUploading] = useState(false);
   const [documentNotice,setDocumentNotice] = useState("");
@@ -90,22 +74,7 @@ export default function Home() {
     return () => { active = false; };
   }, []);
 
-  async function authenticate(e: FormEvent) {
-    e.preventDefault(); setError(""); setBusy(true);
-    try {
-      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
-      const res = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});
-      const data = await readApiResponse(res);
-      if(!res.ok) throw new Error(data.detail || (authMode === "register" ? "Could not create account" : "Invalid email or password"));
-      sessionStorage.setItem("astra_guest_token", data.access_token);
-      setToken(data.access_token);
-      await refreshWorkspace(data.access_token);
-    } catch(err) { setError(err instanceof Error ? err.message : "Authentication failed"); }
-    finally { setBusy(false); }
-  }
-
-
-  async function uploadDocument(e: React.ChangeEvent<HTMLInputElement>) {
+  async function uploadDocument  async function uploadDocument(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !token) return;
     const form = new FormData();
@@ -116,7 +85,6 @@ export default function Home() {
       const data = await readApiResponse(res);
       if (!res.ok) throw new Error(data.detail || "Upload failed");
       setDocuments(items=>[{id:data.id,filename:data.filename,file_type:data.file_type,chunk_count:data.chunk_count},...items]);
-      setSelectedAgent("rag");
       setDocumentNotice("تم رفع الملف وتجهيزه للبحث بنجاح.");
     } catch(err) {
       setDocumentNotice(err instanceof Error ? err.message : "تعذر رفع الملف");
@@ -185,35 +153,26 @@ export default function Home() {
     e.preventDefault(); if(!input.trim() || busy) return;
     const message=input.trim(); setInput(""); setMessages(m=>[...m,{role:"user",content:message}]); setBusy(true); setError("");
     try {
-      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,selected_agent:selectedAgent})});
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId})});
       const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
       setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
     } catch(err) { setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); }
   }
 
-  const activeAgent = agents.find(a=>a.id===selectedAgent) ?? agents[0];
-
   return <main className="shell">
     <header className="top"><div className="brand">✦ ASTRA<span>.AI</span></div><div className="status">● SYSTEM ONLINE</div></header>
     <section className="hero"><div className="eyebrow">YOUR PERSONAL AI WORKSPACE</div><h1>One assistant.<br/><span style={{color:"#a69cff"}}>Infinite possibilities.</span></h1><p>Research, build, organize, and learn — all in one place.</p></section>
     <section className="layout">
-      <aside className="sidebar"><div className="side-label">CHOOSE YOUR AGENT</div>{agents.map(a=><button type="button" key={a.id} aria-pressed={selectedAgent===a.id} title={a.description} onClick={()=>setSelectedAgent(a.id)} className={"agent "+(selectedAgent===a.id?"active":"")}>{a.label}</button>)}<div className="agent-note">Choose Auto to let Astra route each request, or select an agent manually.</div></aside>
       <section className="chat"><div className="chat-head"><strong>✦ Astra Assistant</strong><small>{token?"Workspace ready":"Connecting..." }</small></div>
-        <form onSubmit={authenticate} style={{display:"flex",gap:8,flexWrap:"wrap",padding:"10px 16px",borderBottom:"1px solid rgba(255,255,255,.08)"}}>
-          <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" aria-label="Email" required style={{minWidth:150,flex:"1 1 150px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
-          <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (10+ characters to register)" aria-label="Password" required minLength={authMode==="register"?10:1} style={{minWidth:180,flex:"2 1 180px",padding:9,borderRadius:8,background:"#171625",color:"white",border:"1px solid #343148"}} />
-          <button type="submit" disabled={busy} style={{padding:"9px 14px",borderRadius:8,border:0,background:"#8175e8",color:"white",fontWeight:600}}>{authMode==="register"?"Create account":"Sign in"}</button>
-          <button type="button" onClick={()=>setAuthMode(mode=>mode==="register"?"login":"register")} style={{padding:"9px 12px",borderRadius:8,border:"1px solid #343148",background:"transparent",color:"#c9c5df"}}>{authMode==="register"?"I have an account":"Create account"}</button>
-        </form>
-        {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
+        {!token ?        {!token ? <div className="welcome"><div className="orb"/><h2>Starting your guest session...</h2><p>Astra is getting your workspace ready. No account or login required.</p></div> : <>
         <section className="documents-panel">
           <div className="documents-heading"><strong>My Documents</strong><span>{documents.length} files</span></div>
           <label className="upload-control">
             <span>{uploading ? "Uploading..." : "＋ Upload PDF / DOCX / TXT / CSV"}</span>
             <input type="file" accept=".pdf,.docx,.txt,.csv,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading} />
           </label>
-          <button type="button" className="summary-control" onClick={()=>{setSelectedAgent("rag");setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
+          <button type="button" className="summary-control" onClick={()=>{setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.");}}>Summarize my documents</button>
           {documentNotice && <p className="document-notice" dir="auto">{documentNotice}</p>}
           {documents.length>0 && <ul className="document-list">{documents.map(doc=><li key={doc.id}><span title={doc.filename}>{doc.filename}</span><small>{doc.chunk_count} chunks</small><button type="button" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
           <p className="document-hint">Files are private to this guest session. Maximum 10 MB per file. Scanned PDFs are not OCR-supported yet.</p>
@@ -240,7 +199,7 @@ export default function Home() {
             </ul>
           </div>
         </section>
-        <div className="selected-agent">Current agent: <strong>{activeAgent.label}</strong>{selectedAgent!=="auto"&&<span> · Manual mode</span>}</div>
+        <div className="selected-agent">Astra automatically chooses the right capabilities for each request.</div>
         <div className="messages">{messages.length===0?<div className="welcome"><div className="orb"/><h2>What are we working on today?</h2><p>Ask a question, explore an idea, or get help with your next project.</p></div>:messages.map((m,i)=><div key={i} dir="auto" className={"msg "+m.role}>{m.content}</div>)}</div>
         <form className="composer" onSubmit={send}><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra..." aria-label="Message Astra"/><button disabled={busy || !input.trim()}>{busy?"...":"Send ↑"}</button></form><div className="hint">Astra can make mistakes. Review important information.</div>
         </>}
