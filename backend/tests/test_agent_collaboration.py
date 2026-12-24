@@ -181,6 +181,7 @@ def test_research_quality_summary_reports_provenance_without_truth_score():
         "page_fetched": 1,
         "snippet_only": 2,
         "https_urls": 2,
+        "dated_results": 0,
     }
 
 
