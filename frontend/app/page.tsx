@@ -193,7 +193,7 @@ export default function Home() {
       } catch {
         // A sidebar refresh must not turn a successful chat response into a failed send.
       }
-    } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setError(err instanceof Error ? err.message : "Something went wrong"); }
+    } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setSelectedFiles(filesToSend); setError(err instanceof Error ? err.message : "Something went wrong"); }
     finally { setBusy(false); setUploading(false); }
   }
 
