@@ -82,7 +82,7 @@ def _xlsx_bytes():
         ("validation.pdf", _pdf_bytes),
         ("validation.txt", lambda: b"Astra TXT upload regression test contains readable retrieval text."),
         ("validation.docx", _docx_bytes),
-        ("validation.csv", lambda: b"Name,Score\\nAstra,95\\n"),
+        ("validation.csv", lambda: b"Name,Score" + bytes([10]) + b"Astra,95" + bytes([10])),
         ("validation.xlsx", _xlsx_bytes),
     ],
 )
