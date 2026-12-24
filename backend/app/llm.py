@@ -6,4 +6,7 @@ async def generate_text(prompt: str) -> str:
     from langchain_google_genai import ChatGoogleGenerativeAI
     model = ChatGoogleGenerativeAI(model=settings.gemini_model, google_api_key=settings.google_api_key, temperature=0.2)
     response = await model.ainvoke(prompt)
-    return str(response.content)
+    content = response.content
+    if isinstance(content, list):
+        content = "".join(b if isinstance(b, str) else b.get("text", "") for b in content)
+    return str(content)

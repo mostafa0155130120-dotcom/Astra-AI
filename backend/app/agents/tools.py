@@ -2,6 +2,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Task, Memory
+from app.agents import commands as cmd
 
 
 def _uses_arabic(message: str) -> bool:
@@ -30,7 +31,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
     lowered = text.lower()
 
     if agent == "task":
-        if any(k in lowered for k in ["list tasks", "show tasks", "my tasks", "مهامي", "اعرض المهام", "كل المهام", "قائمة المهام"]):
+        if cmd.TASK_LIST.search(text):
             rows = await db.scalars(select(Task).where(Task.user_id == user_id).order_by(Task.created_at.desc()).limit(30))
             tasks = list(rows)
             if not tasks:
@@ -41,7 +42,7 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
                 for t in tasks
             )
 
-        complete = re.search(r"(?:complete|finish|done|mark\s+done|اكمل|خلص|انهِ|انهي).*?(\d+)", lowered)
+        complete = cmd.TASK_COMPLETE.search(text)
         if complete:
             task_id = int(complete.group(1))
             task = await db.scalar(select(Task).where(Task.id == task_id, Task.user_id == user_id))
@@ -51,13 +52,9 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             await db.commit()
             return _localized(text, f"تم إنجاز المهمة #{task.id}: {task.description}", f"Task #{task.id} completed: {task.description}")
 
-        is_create = any(k in lowered for k in ["add task", "create task", "new task", "ضيف مهمة", "اضف مهمة", "أضف مهمة", "اعمل مهمة", "سجل مهمة", "عايز اعمل تاسك"])
-        if is_create:
-            description = _clean_command(text, [
-                r"^(?:please\s+)?(?:add|create|new)\s+task\s*",
-                r"^(?:ضيف|اضف|أضف|اعمل|سجل)\s+(?:لي\s+)?(?:مهمة|تاسك)\s*",
-                r"^عايز\s+اعمل\s+(?:مهمة|تاسك)\s*",
-            ])
+        created = cmd.TASK_CREATE.search(text)
+        if created:
+            description = text[created.end():].strip(" \t\n:：-—،,.")
             if not description:
                 return _localized(text, "اكتب وصف المهمة بعد عبارة «ضيف مهمة»، مثال: ضيف مهمة أراجع محاضرة الذكاء الاصطناعي.", "Please provide a task description after “add task”, for example: Add task — review my AI lecture.")
             task = Task(user_id=user_id, description=description, priority=3)
@@ -65,10 +62,10 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             await db.commit()
             await db.refresh(task)
             return _localized(text, f"اتضافت المهمة بنجاح. رقمها #{task.id}: {task.description}", f"Task created successfully. ID #{task.id}: {task.description}")
-        return _localized(text, "أقدر أنفذ مهام فعلية في مساحة العمل: «ضيف مهمة ...»، «اعرض مهامي»، أو «أنجز المهمة رقم 3».", "I can manage tasks in this workspace. Try “add task …”, “list tasks”, or “complete task 3”.")
+        return None
 
     if agent == "memory":
-        if any(k in lowered for k in ["list memories", "show memories", "what do you remember", "اعرض ذكرياتي", "ايه فاكر", "ماذا تتذكر", "الذكريات المحفوظة"]):
+        if cmd.MEMORY_LIST.search(text):
             rows = await db.scalars(select(Memory).where(Memory.user_id == user_id).order_by(Memory.created_at.desc()).limit(30))
             memories = list(rows)
             if not memories:
@@ -76,14 +73,9 @@ async def execute_native_agent(agent: str, message: str, user_id: int, db: Async
             heading = _localized(text, "المعلومات المحفوظة في مساحة العمل دي:", "Saved information in this workspace:")
             return heading + "\n" + "\n".join(f"• [{m.category}] {m.content}" for m in memories)
 
-        is_save = any(k in lowered for k in ["remember that", "remember:", "save memory", "store this", "افتكر ان", "افتكر إن", "احفظ ان", "احفظ إن", "خزن ان", "خزن إن", "سجل عندك"])
-        if is_save:
-            content = _clean_command(text, [
-                r"^(?:please\s+)?remember\s+that\s*",
-                r"^remember:\s*",
-                r"^(?:save memory|store this)\s*",
-                r"^(?:افتكر ان|افتكر إن|احفظ ان|احفظ إن|خزن ان|خزن إن|سجل عندك)\s*",
-            ])
+        saved = cmd.MEMORY_SAVE.search(text)
+        if saved:
+            content = text[saved.end():].strip(" \t\n:：-—،,.")
             if not content:
                 return _localized(text, "اكتب المعلومة اللي عايزني أحفظها، مثال: افتكر إن عندي مشروع اسمه Astra AI.", "Please tell me what you'd like me to remember, for example: Remember that I have a project called Astra AI.")
             item = Memory(user_id=user_id, category="general", content=content)
