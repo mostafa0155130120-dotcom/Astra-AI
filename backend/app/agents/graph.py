@@ -6,6 +6,7 @@ from app.agents.research import collect_research_sources, format_research_contex
 from app.agents.page_fetch import fetch_webpage
 from app.agents.code_review import inspect_python_snippets
 from app.agents.tools import extract_task_items
+from app.agents.commands import TASK_CREATE
 import re
 from urllib.parse import urlparse
 from app.agents.tool_registry import can_execute_automatically
@@ -113,7 +114,7 @@ _AGENT_KEYWORDS = {
     "data_analyst": ["analyze", "analysis", "csv", "dataset", "excel", "spreadsheet", "data analysis", "حلل", "تحليل", "بيانات", "داتا", "جدول"],
     "rag": ["rag", "pdf", "document", "knowledge base", "uploaded", "مستند", "ملف", "وثيقة", "المرفق"],
     "memory": ["remember", "memory", "recall", "افتكر", "احفظ", "ذاكرة", "فاكر", "تتذكر"],
-    "task": ["task", "tasks", "remind", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني"],
+    "task": ["task", "tasks", "remind", "remind me", "todo", "plan", "مهمة", "مهامي", "تاسك", "ذكرني", "فكرني"],
 }
 
 
@@ -140,6 +141,9 @@ def route(state: AstraState | str) -> str:
         return "coordinator"
     if extract_url(text):
         return "browser"
+    if TASK_CREATE.search(text):
+        return "task"
+
     # Explicit memory commands outrank incidental mailbox mentions.
     if re.match(r"^(remember|save this|store this|احفظ|افتكر|سجل عندك)\b", text):
         return "memory"
