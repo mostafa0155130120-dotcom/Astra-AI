@@ -62,3 +62,8 @@ def test_normalize_result_preserves_rss_publisher_domain():
         "snippet": "Story text",
     })
     assert item["domain"] == "publisher.example"
+
+
+def test_natural_arabic_current_facts_trigger_live_search():
+    assert research.should_search_web("مين الرئيس الحالي؟")
+    assert research.is_freshness_query("مين الرئيس الحالي؟")
