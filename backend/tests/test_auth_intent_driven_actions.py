@@ -1,10 +1,12 @@
 import pytest
 from urllib.parse import parse_qs, urlparse
+from datetime import datetime, timedelta, timezone
+import json
 
 from app.agents.commands import MEMORY_SAVE, TASK_CREATE
 from app.agents.tools import should_persist_task_plan
 from app.core.config import settings
-from app.integrations.gmail import build_google_login_url, oauth_state_purpose
+from app.integrations.gmail import build_google_login_url, oauth_state_purpose, _verify_google_identity_token
 import jwt
 
 
@@ -94,3 +96,47 @@ async def test_natural_reminder_creates_a_verified_task_without_sidebar_form():
     assert "Task created. ID #902" in answer
     assert db.added[0].description == "submit the database assignment tomorrow"
     assert db.flush_calls == 1
+
+
+def test_google_id_token_is_verified_against_matching_rs256_jwks():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = private_key.public_key()
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(public_key))
+    jwk.update({"kid": "google-test-key", "alg": "RS256", "use": "sig"})
+    now = datetime.now(timezone.utc)
+    claims = {
+        "iss": "https://accounts.google.com",
+        "aud": "astra-test-client",
+        "sub": "google-user-123",
+        "email": "person@example.com",
+        "email_verified": True,
+        "nonce": "nonce-123",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=5)).timestamp()),
+    }
+    token = jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": "google-test-key"})
+    verified = _verify_google_identity_token(
+        token, {"keys": [jwk]}, "astra-test-client", "nonce-123"
+    )
+    assert verified["sub"] == "google-user-123"
+    assert verified["email"] == "person@example.com"
+
+
+def test_google_id_token_rejects_wrong_nonce():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = private_key.public_key()
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(public_key))
+    jwk.update({"kid": "google-test-key", "alg": "RS256", "use": "sig"})
+    now = datetime.now(timezone.utc)
+    token = jwt.encode({
+        "iss": "accounts.google.com", "aud": "astra-test-client", "sub": "user",
+        "email": "person@example.com", "email_verified": True, "nonce": "actual",
+        "iat": int(now.timestamp()), "exp": int((now + timedelta(minutes=5)).timestamp()),
+    }, private_key, algorithm="RS256", headers={"kid": "google-test-key"})
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        _verify_google_identity_token(token, {"keys": [jwk]}, "astra-test-client", "expected")
