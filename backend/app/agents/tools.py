@@ -239,13 +239,19 @@ def should_persist_task_plan(message: str) -> bool:
 
 
 def extract_task_items(text: str, limit: int = 10) -> list[str]:
-    """Extract concise numbered or bulleted action items from a specialist plan."""
+    """Extract only explicitly numbered or bulleted action items from a specialist plan."""
     items = []
     seen = set()
     for line in (text or "").splitlines():
-        candidate = re.sub(r"^\s*(?:(?:\d{1,2}[.)])|[-*•])\s+", "", line).strip()
-        if candidate == line.strip():
-            candidate = re.sub(r"^\s*task\s+\d+\s*[:.)-]\s*", "", line, flags=re.IGNORECASE).strip()
+        candidate = line.strip()
+        marker = re.match(r"^(?:(?:\d{1,2}[.)])|[-*•])\s+", candidate)
+        if marker:
+            candidate = candidate[marker.end():].strip()
+        else:
+            task_marker = re.match(r"^task\s+\d+\s*[:.)-]\s*", candidate, flags=re.IGNORECASE)
+            if not task_marker:
+                continue
+            candidate = candidate[task_marker.end():].strip()
         candidate = re.sub(r"^\*\*(.+?)\*\*$", r"\1", candidate).strip(" \t-*•")
         candidate = re.sub(r"\s+", " ", candidate)
         if not 5 <= len(candidate) <= 240:
