@@ -1469,7 +1469,7 @@ async def messages(conversation_id: int, db: AsyncSession = Depends(get_db), use
     conversation = await db.scalar(select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id))
     if conversation is None: raise HTTPException(status_code=404, detail="Conversation not found")
     rows = await db.scalars(select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at))
-    return [{"role":m.role,"content":m.content,"created_at":m.created_at} for m in rows]
+    return [{"role":m.role,"content":m.content,"attachment_ids":m.attachment_ids or [],"created_at":m.created_at} for m in rows]
 
 
 @app.get("/conversations/{conversation_id}/agent-runs")
