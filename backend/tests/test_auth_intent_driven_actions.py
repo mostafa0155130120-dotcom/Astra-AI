@@ -64,3 +64,35 @@ def test_user_requested_week_plan_is_persisted_but_ambiguous_action_plan_is_not(
     assert should_persist_task_plan("Plan my study week")
     assert should_persist_task_plan("Make me a study plan for two weeks")
     assert not should_persist_task_plan("Research this topic and create an action plan")
+
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_natural_reminder_creates_a_verified_task_without_sidebar_form():
+    from app.agents.tools import execute_native_agent
+
+    class FakeSession:
+        def __init__(self):
+            self.added = []
+            self.flush_calls = 0
+
+        def add(self, item):
+            self.added.append(item)
+
+        async def flush(self):
+            self.flush_calls += 1
+            for item in self.added:
+                item.id = 902
+
+        async def refresh(self, item):
+            return None
+
+    db = FakeSession()
+    answer = await execute_native_agent(
+        "task", "Remind me to submit the database assignment tomorrow", 41, db
+    )
+    assert "Task created. ID #902" in answer
+    assert db.added[0].description == "submit the database assignment tomorrow"
+    assert db.flush_calls == 1
