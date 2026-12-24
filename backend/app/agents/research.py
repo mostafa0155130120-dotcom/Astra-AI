@@ -110,7 +110,7 @@ def _normalize_result(item: dict) -> dict | None:
         "title": title,
         "url": url,
         "snippet": " ".join(snippet.split())[:1200],
-        "domain": _extract_domain(url),
+        "domain": str(item.get("domain") or _extract_domain(url)),
     }
     published = _parse_date(item.get("published_at") or item.get("published") or item.get("date"))
     updated = _parse_date(item.get("updated_at") or item.get("updated"))
@@ -168,8 +168,12 @@ def _search_google_news_rss(query: str) -> list[dict]:
     root = ET.fromstring(payload)
     items = []
     for entry in root.findall("./channel/item")[:MAX_RESULTS]:
+        publisher = entry.find("source")
+        publisher_url = publisher.get("url", "") if publisher is not None else ""
+        publisher_domain = _extract_domain(publisher_url) if publisher_url else ""
         items.append({
             "title": entry.findtext("title", ""),
+            "domain": publisher_domain,
             "url": entry.findtext("link", ""),
             "snippet": re.sub(r"<[^>]+>", " ", entry.findtext("description", ""))[:1200],
             "published_at": entry.findtext("pubDate"),
