@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 from ddgs import DDGS
 
-MAX_FETCHED_SOURCES = 4
+MAX_FETCHED_SOURCES = 3
 MAX_SOURCE_TEXT_CHARS = 5000
 MAX_RESULTS = 8
 SEARCH_TIMEOUT_SECONDS = 12
