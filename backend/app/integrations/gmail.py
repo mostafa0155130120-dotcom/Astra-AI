@@ -116,6 +116,14 @@ async def complete_oauth(code: str, state: str, db: AsyncSession) -> dict:
     return {"connected": True, "email": email}
 
 
+def oauth_state_purpose(state: str) -> str | None:
+    try:
+        claims = jwt.decode(state, settings.secret_key, algorithms=["HS256"])
+        return claims.get("purpose")
+    except Exception:
+        return None
+
+
 def build_google_login_url() -> str:
     """Start Google OpenID Connect login using the configured Google OAuth app."""
     client_id, _, redirect_uri = _oauth_config()
