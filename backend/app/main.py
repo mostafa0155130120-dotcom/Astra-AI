@@ -239,7 +239,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         history_rows = list(await db.scalars(select(Message).where(Message.conversation_id == conversation.id, Message.id < current_message.id).order_by(Message.id.desc()).limit(10)))
         history = [{"role": m.role, "content": m.content[:4000]} for m in reversed(history_rows)]
         agent_message = payload.message
-        effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
+        effective_agent = route(payload.message)  # Client-supplied agent selection is intentionally ignored.
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
