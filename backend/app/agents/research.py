@@ -34,11 +34,11 @@ _FRESHNESS_TERMS = (
     "حاليا", "أحدث", "احدث", "الجديد", "الجديدة", "أخبار", "اخبار",
 )
 _QUERY_PREFIX_PATTERNS = (
-    r"^(?:please\\s+)?(?:can|could|would)\\s+you\\s+(?:please\\s+)?",
-    r"^(?:search\\s+(?:the\\s+)?web\\s+(?:for|about)\\s+|search\\s+(?:for|about)\\s+|look\\s+up\\s+|research\\s+(?:on|about)?\\s*)",
-    r"^(?:find\\s+(?:me\\s+)?(?:info(?:rmation)?|sources|results|news)?\\s*(?:on|about|for)\\s+)",
-    r"^(?:لو\\s+سمحت\\s+|ممكن\\s+)",
-    r"^(?:ابحث\\s+(?:لي\\s+)?(?:في\\s+الويب\\s+|على\\s+النت\\s+)?عن\\s+|دور\\s+(?:لي\\s+)?على\\s+|هات\\s+(?:لي\\s+)?مصادر\\s+عن\\s+)",
+    r"^(?:please\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?",
+    r"^(?:search\s+(?:the\s+)?web\s+(?:for|about)\s+|search\s+(?:for|about)\s+|look\s+up\s+|research\s+(?:on|about)?\s*)",
+    r"^(?:find\s+(?:me\s+)?(?:info(?:rmation)?|sources|results|news)?\s*(?:on|about|for)\s+)",
+    r"^(?:لو\s+سمحت\s+|ممكن\s+)",
+    r"^(?:ابحث\s+(?:لي\s+)?(?:في\s+الويب\s+|على\s+النت\s+)?عن\s+|دور\s+(?:لي\s+)?على\s+|هات\s+(?:لي\s+)?مصادر\s+عن\s+)",
 )
 
 
@@ -56,7 +56,7 @@ def clean_search_query(query: str) -> str:
     cleaned = " ".join((query or "").split())
     for pattern in _QUERY_PREFIX_PATTERNS:
         cleaned = re.sub(pattern, "", cleaned, count=1, flags=re.IGNORECASE).strip()
-    cleaned = cleaned.strip(" \\t\\n?？!！:：.,،؛")
+    cleaned = cleaned.strip(" \t\n?？!！:：.,،؛")
     return (cleaned or " ".join((query or "").split()))[:400]
 
 
@@ -126,7 +126,7 @@ def _normalize_result(item: dict) -> dict | None:
 
 
 def _rank_and_dedupe(results: list[dict], query: str) -> list[dict]:
-    terms = {term.lower() for term in re.findall(r"[\\w\\u0600-\\u06FF]+", query) if len(term) > 2}
+    terms = {term.lower() for term in re.findall(r"[\w\u0600-\u06FF]+", query) if len(term) > 2}
     seen, scored = set(), []
     now = datetime.now(timezone.utc)
     fresh_mode = is_freshness_query(query)
@@ -157,7 +157,7 @@ def _rank_and_dedupe(results: list[dict], query: str) -> list[dict]:
 
 def _search_google_news_rss(query: str) -> list[dict]:
     """Keyless secondary source; RSS publication dates are retained as provenance."""
-    arabic = bool(re.search(r"[\\u0600-\\u06FF]", query))
+    arabic = bool(re.search(r"[\u0600-\u06FF]", query))
     locale = "ar-EG" if arabic else "en-US"
     country = "EG" if arabic else "US"
     url = "https://news.google.com/rss/search?q=" + __import__("urllib.parse", fromlist=["quote_plus"]).quote_plus(query)
