@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, text
+from sqlalchemy import select, text, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_access_token
@@ -218,6 +219,9 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int):
 
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    recent_runs = await db.scalar(select(func.count(AgentRun.id)).where(AgentRun.user_id == user.id, AgentRun.created_at >= datetime.now(timezone.utc) - timedelta(minutes=1)))
+    if recent_runs >= 20:
+        raise HTTPException(status_code=429, detail="Too many chat requests. Please try again shortly.", headers={"Retry-After": "60"})
     if payload.conversation_id:
         conversation = await db.scalar(select(Conversation).where(Conversation.id == payload.conversation_id, Conversation.user_id == user.id))
         if conversation is None:
@@ -228,9 +232,12 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         await db.flush()
     run = AgentRun(user_id=user.id, agent="supervisor", status="running", input_text=payload.message)
     db.add(run)
-    db.add(Message(conversation_id=conversation.id, role="user", content=payload.message))
+    current_message = Message(conversation_id=conversation.id, role="user", content=payload.message)
+    db.add(current_message)
     await db.commit()
     try:
+        history_rows = list(await db.scalars(select(Message).where(Message.conversation_id == conversation.id, Message.id < current_message.id).order_by(Message.id.desc()).limit(10)))
+        history = [{"role": m.role, "content": m.content[:4000]} for m in reversed(history_rows)]
         agent_message = payload.message
         effective_agent = payload.selected_agent if payload.selected_agent != "auto" else route(payload.message)
         native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db)
@@ -275,7 +282,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         agent_message += (
                             "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, or CSV file first."
                         )
-            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent})
+            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent,"history":history})
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
         run.status = "completed"
@@ -286,6 +293,10 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
     except Exception:
         logger.exception("Astra chat request failed")
         await db.rollback()
+        failed_run = await db.get(AgentRun, run.id)
+        if failed_run is not None:
+            failed_run.status = "failed"
+            await db.commit()
         raise HTTPException(status_code=502, detail="Agent execution failed")
 
 @app.get("/conversations")
