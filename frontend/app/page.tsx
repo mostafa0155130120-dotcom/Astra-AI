@@ -1,5 +1,5 @@
 "use client";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string; attachments?: string[] };
 type ConversationItem = { id: number; title: string; created_at?: string };
@@ -37,6 +37,7 @@ export default function Home() {
   const [selectedFiles,setSelectedFiles] = useState<File[]>([]);
   const [pendingAttachmentIds,setPendingAttachmentIds] = useState<number[]>([]);
   const [sidebarOpen,setSidebarOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
@@ -232,7 +233,7 @@ export default function Home() {
           <button type="button" onClick={()=>setInput("ساعدني أنظم مهامي وأحدد الأولويات.")}><span className="starter-icon">✓</span><span><strong>Organize your work</strong><small>Plan tasks and next steps</small></span><span className="starter-arrow">↗</span></button>
         </div></div>:<div className="conversation-messages">{messages.map((m,i)=><article key={i} dir="auto" className={"conversation-message "+m.role}>{m.role==="assistant"&&<div className="assistant-avatar">✦</div>}<div className="message-bubble">{m.content}{m.attachments?.length ? <div className="message-attachments">{m.attachments.map((name,index)=><span key={index}>▤ {name}</span>)}</div> : null}</div></article>)}{busy&&<div className="conversation-message assistant"><div className="assistant-avatar">✦</div><div className="message-bubble typing-message"><i></i><i></i><i></i></div></div>}</div>}
       </div></section>
-      <div className="composer-area">{error&&<div className="workspace-error" role="alert" dir="auto">{error}</div>}<form className="workspace-composer" onSubmit={send}><label className="composer-attach" title="Attach files">＋<input type="file" multiple accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e=>{setSelectedFiles(items=>[...items,...Array.from(e.target.files||[])].slice(0,10));e.target.value="";}} disabled={!token||busy||uploading}/></label><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra…" aria-label="Message Astra" disabled={!token||busy}/><button type="submit" disabled={busy||(!input.trim()&&selectedFiles.length===0)||!token} aria-label="Send message">{busy||uploading?"…":"↑"}</button></form>{selectedFiles.length>0&&<div className="composer-file-list">{selectedFiles.map((file,index)=><span key={`${file.name}-${index}`}>▤ {file.name}<button type="button" onClick={()=>setSelectedFiles(items=>items.filter((_,i)=>i!==index))} aria-label={`Remove ${file.name}`}>×</button></span>)}</div>}<div className="composer-caption">Astra can make mistakes. Check important information.</div></div>
+      <div className="composer-area">{error&&<div className="workspace-error" role="alert" dir="auto">{error}</div>}<form className="workspace-composer" onSubmit={send}><button className="composer-attach" type="button" title="Attach files" aria-label="Attach files" onClick={()=>fileInputRef.current?.click()} disabled={!token||busy||uploading}>＋</button><input ref={fileInputRef} className="composer-file-input" type="file" multiple accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e=>{const picked=Array.from(e.currentTarget.files||[]);if(picked.length){setSelectedFiles(items=>[...items,...picked].slice(0,10));setError(picked.length+selectedFiles.length>10?"You can attach up to 10 files per message.": "");}e.currentTarget.value="";}} disabled={!token||busy||uploading}/><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra…" aria-label="Message Astra" disabled={!token||busy}/><button type="submit" disabled={busy||(!input.trim()&&selectedFiles.length===0)||!token} aria-label="Send message">{busy||uploading?"…":"↑"}</button></form>{selectedFiles.length>0&&<div className="composer-file-list">{selectedFiles.map((file,index)=><span key={`${file.name}-${index}`}>▤ {file.name}<button type="button" onClick={()=>setSelectedFiles(items=>items.filter((_,i)=>i!==index))} aria-label={`Remove ${file.name}`}>×</button></span>)}</div>}<div className="composer-caption">Astra can make mistakes. Check important information.</div></div>
     </section>
   </main>;
 }
