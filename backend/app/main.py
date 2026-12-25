@@ -856,6 +856,9 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": file_type,
             "page_number": chunk.page_number,
             "content": clean_extracted_text(chunk.content),
+            "embedding": getattr(chunk, "embedding", None),
+            "embedding_model": getattr(chunk, "embedding_model", None),
+            "structure": getattr(chunk, "structure", None) or {},
         }
         for chunk, filename, file_type in result.all()
     ]
@@ -876,6 +879,34 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         query_embedding=query_embedding,
         embedding_model=settings.embedding_model,
     )
+    # An explicitly attached file is the user's requested source. If the wording
+    # has no lexical overlap with its contents, still provide representative
+    # excerpts instead of silently asking the model to answer without the file.
+    if document_ids and not selected:
+        fallback_limit = 12 if summary_request else 6
+        if len(chunks) <= fallback_limit:
+            fallback_chunks = chunks
+        elif fallback_limit == 1:
+            fallback_chunks = [chunks[0]]
+        else:
+            indices = [
+                round(index * (len(chunks) - 1) / (fallback_limit - 1))
+                for index in range(fallback_limit)
+            ]
+            fallback_chunks = [chunks[index] for index in indices]
+        selected = [
+            {
+                **item,
+                "retrieval_score": 0.0,
+                "rerank_score": 0.0,
+                "retrieval_method": "attached_document_fallback",
+                "retrieval_reason": (
+                    "No lexical match was found; included representative excerpts "
+                    "from the explicitly attached document."
+                ),
+            }
+            for item in fallback_chunks
+        ]
     if not summary_request:
         selected = expand_parent_context(chunks, selected, window=2, max_context_chars=2600)
     if run_id is not None and selected:
