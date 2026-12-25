@@ -43,3 +43,11 @@ def test_franco_style_is_not_confused_with_english_sentence():
 def test_response_language_compatibility_helper_supports_franco():
     from app.agents.graph import response_language
     assert response_language("ana 3ayez afham") == "Franco-Arabic"
+
+
+def test_document_context_must_not_replace_original_user_language():
+    import inspect
+    from app.agents.graph import agent_node, coordinator_node
+    for node in (agent_node, coordinator_node):
+        source = inspect.getsource(node)
+        assert 'state.get("original_user_message") or' in source
