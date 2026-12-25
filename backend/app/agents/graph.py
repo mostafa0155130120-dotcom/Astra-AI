@@ -17,7 +17,7 @@ def response_language(message: str) -> str:
     """Backward-compatible language detector retained for existing callers."""
     return detect_response_style(message)
 
-AGENTS = ["research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
+AGENTS = ["general", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"]
 GRAPH_NODES = [*AGENTS, "coordinator"]
 
 
@@ -191,6 +191,12 @@ def format_conversation_history(history: list[dict[str, str]] | None) -> str:
 
 
 AGENT_INSTRUCTIONS = {
+    "general": (
+        "You are Astra AI, a helpful general-purpose assistant. Answer the user directly and accurately, "
+        "explain technical ideas in accessible language, and match the language and tone of the latest request. "
+        "Do not claim to have searched, read files, executed code, or performed actions unless the application supplied evidence. "
+        "If the request needs a specialist capability, be transparent about what is and is not available."
+    ),
     "research": (
         "You are Astra Research, a careful, evidence-led research analyst. Use the supplied source records, distinguishing page-fetched publisher content from snippet-only search leads. "
         "Cite source IDs such as [S1] beside every material factual claim and provide the exact URLs in a Sources section. "
