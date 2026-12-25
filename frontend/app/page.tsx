@@ -36,7 +36,6 @@ export default function Home() {
   const [uploading,setUploading] = useState(false);
   const [selectedFiles,setSelectedFiles] = useState<File[]>([]);
   const [pendingAttachmentIds,setPendingAttachmentIds] = useState<number[]>([]);
-  const [documentNotice,setDocumentNotice] = useState("");
   const [sidebarOpen,setSidebarOpen] = useState(false);
 
   async function refreshWorkspace(accessToken: string) {
@@ -178,26 +177,6 @@ export default function Home() {
     }
   }
 
-  async function uploadDocument(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !token) return;
-    const form = new FormData();
-    form.append("file", file);
-    setUploading(true); setDocumentNotice("");
-    try {
-      const res = await fetch("/api/documents", {method:"POST",headers:{Authorization:"Bearer "+token},body:form});
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Upload failed");
-      setDocuments(items=>[{id:data.id,filename:data.filename,file_type:data.file_type,chunk_count:data.chunk_count},...items]);
-      setDocumentNotice("تم رفع الملف وتجهيزه للبحث بنجاح.");
-    } catch(err) {
-      setDocumentNotice(err instanceof Error ? err.message : "تعذر رفع الملف");
-    } finally {
-      setUploading(false);
-      e.target.value = "";
-    }
-  }
-
   async function removeDocument(id: number) {
     const res = await fetch("/api/documents/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
     if (res.ok) setDocuments(items=>items.filter(item=>item.id!==id));
@@ -238,10 +217,7 @@ export default function Home() {
       </div>
       <div className="sidebar-section">
         <div className="section-heading"><span>YOUR FILES</span><span className="section-count">{documents.length}</span></div>
-        <label className="sidebar-upload"><span>{uploading?"Uploading…":"＋ Upload a document"}</span><input type="file" accept=".pdf,.docx,.txt,.csv,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={uploadDocument} disabled={uploading||!token}/></label>
         {documents.length===0?<p className="sidebar-empty">PDF, DOCX, TXT and CSV files</p>:<ul className="sidebar-list file-items">{documents.map(doc=><li key={doc.id}><span className="list-icon">▤</span><span className="list-text" title={doc.filename}>{doc.filename}</span><button type="button" className="icon-action" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
-        {documentNotice&&<p className="sidebar-notice" dir="auto">{documentNotice}</p>}
-        {documents.length>0&&<button className="sidebar-text-button" type="button" onClick={()=>setInput("لخص المستندات المرفوعة، واذكر أهم الأفكار والمصادر.")}>Summarize documents</button>}
       </div>
       <div className="sidebar-footer"><span className="online-indicator"></span><span>{token?"Workspace ready":"Connecting to Astra…"}</span><span className="guest-label">{isGuest ? "GUEST" : "ACCOUNT"}</span></div>
     </aside>
