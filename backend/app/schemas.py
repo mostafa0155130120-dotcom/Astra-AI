@@ -16,6 +16,7 @@ class TokenResponse(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     conversation_id: int | None = None
+    attachment_ids: list[int] = Field(default_factory=list, max_length=10)
     selected_agent: Literal["auto", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"] = "auto"
 
 class TaskCreate(BaseModel):
@@ -25,3 +26,9 @@ class TaskCreate(BaseModel):
 class MemoryCreate(BaseModel):
     category: str = Field(default="general", min_length=1, max_length=80)
     content: str = Field(min_length=1, max_length=4000)
+
+
+class GmailSendRequest(BaseModel):
+    to: list[EmailStr] = Field(min_length=1, max_length=20)
+    subject: str = Field(min_length=1, max_length=998)
+    body: str = Field(min_length=1, max_length=50000)

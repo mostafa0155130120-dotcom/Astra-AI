@@ -72,3 +72,40 @@ html,body{height:100%;margin:0;background:var(--aw-bg);color:var(--aw-text);font
 .astra-workspace[data-theme="dark"] .guest-label,.astra-workspace[data-theme="dark"] .section-count{background:#252d39;color:#a7b1c0}
 .astra-workspace[data-theme="dark"] .theme-toggle{background:#252d39;border-color:#3b4656;color:#f3d98a}
 .astra-workspace[data-theme="dark"] .workspace-error{background:#352326;border-color:#684147;color:#ffc2c2}
+
+
+/* Chat attachments */
+.composer-attach{display:grid;place-items:center;width:34px;height:34px;flex:none;border:1px solid #e7e7ef;border-radius:10px;background:#f8f8fc;color:#7770c9;font-size:21px;cursor:pointer}
+.composer-attach input{display:none}
+.composer-attach:has(input:disabled){opacity:.45;cursor:not-allowed}
+.composer-file-list{display:flex;flex-wrap:wrap;gap:7px;margin:8px 2px 0}
+.composer-file-list>span,.message-attachments>span{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 9px;border:1px solid #e4e3f0;border-radius:8px;background:#f7f6ff;color:#615a9e;font-size:10px;overflow-wrap:anywhere}
+.composer-file-list button{border:0;background:transparent;color:#827bb6;font-size:14px;cursor:pointer}
+.message-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.astra-workspace[data-theme="dark"] .composer-attach,.astra-workspace[data-theme="dark"] .composer-file-list>span,.astra-workspace[data-theme="dark"] .message-attachments>span{background:#28243f;border-color:#413b68;color:#c3bcff}
+
+
+/* First-screen authentication */
+.auth-screen{min-height:100dvh;display:grid;place-items:center;padding:28px 16px;background:radial-gradient(ellipse at 50% 0%,#eeecff 0,transparent 48%),#f7f8fc;color:#252a3b}
+.auth-card{width:min(430px,100%);padding:36px 34px 28px;border:1px solid #e9e8f2;border-radius:22px;background:rgba(255,255,255,.94);box-shadow:0 18px 65px #34305b12;text-align:center}
+.auth-brand{margin-bottom:28px;color:#292d3d;font-size:20px;font-weight:800;letter-spacing:-.7px}.auth-brand>span{color:#7669d8}
+.auth-kicker{color:#8b82d8;font-size:9px;font-weight:800;letter-spacing:1.8px}
+.auth-card h1{margin:10px 0 8px;font-size:29px;letter-spacing:-1px}
+.auth-description{margin:0 auto 22px;color:#858c9d;font-size:12px;line-height:1.7}
+.google-auth-button{display:flex;align-items:center;justify-content:center;gap:11px;width:100%;height:46px;border:1px solid #e3e5eb;border-radius:11px;background:white;color:#34394a;font-size:13px;font-weight:650;cursor:pointer}
+.google-auth-button:hover{background:#fafaff;border-color:#c9c4ed}.google-g{display:grid;place-items:center;width:22px;height:22px;border:1px solid #ececf1;border-radius:50%;color:#4285f4;font-weight:800;font-size:14px}
+.auth-divider{display:flex;align-items:center;gap:12px;margin:20px 0;color:#9ba1af;font-size:10px}.auth-divider:before,.auth-divider:after{content:"";height:1px;flex:1;background:#eceef3}
+.auth-form{display:grid;gap:13px;text-align:left}.auth-form label{display:grid;gap:6px;color:#5f6678;font-size:11px;font-weight:650}.auth-form input{height:43px;width:100%;padding:0 12px;border:1px solid #e5e7ee;border-radius:9px;background:#fff;color:#252a3b;font-size:13px;outline:none}.auth-form input:focus{border-color:#9b91e7;box-shadow:0 0 0 3px #8d82df18}
+.auth-submit{height:44px;margin-top:3px;border:0;border-radius:10px;background:#7468d4;color:#fff;font-size:13px;font-weight:700;cursor:pointer}.auth-submit:disabled,.google-auth-button:disabled,.guest-auth-button:disabled{opacity:.55;cursor:wait}
+.auth-error{margin:13px 0 0;padding:9px 11px;border-radius:8px;background:#fff1f1;color:#b34343;font-size:11px;line-height:1.5}
+.auth-switch{margin:18px 0 0;color:#8b91a0;font-size:11px}.auth-switch button{border:0;background:transparent;color:#665bc5;font-size:11px;font-weight:700;cursor:pointer}
+.guest-auth-button{margin-top:16px;border:0;background:transparent;color:#777e90;font-size:11px;cursor:pointer}.auth-terms{margin:19px 0 0;color:#a2a7b4;font-size:9px}
+.auth-card>p:not(.auth-description):not(.auth-error):not(.auth-switch):not(.auth-terms){color:#8c92a2;font-size:12px}
+.auth-spinner{width:22px;height:22px;margin:26px auto 12px;border:2px solid #e5e2f7;border-top-color:#7669d8;border-radius:50%;animation:auth-spin .8s linear infinite}@keyframes auth-spin{to{transform:rotate(360deg)}}
+.signout-button{padding:7px 10px;border:1px solid #e7e8ef;border-radius:8px;background:#fff;color:#777e8e;font-size:10px;cursor:pointer}.signout-button:hover{border-color:#d1ccef;color:#665bc5}
+@media(max-width:520px){.auth-card{padding:30px 22px 24px}.auth-card h1{font-size:26px}}
+
+
+/* Keep the native picker keyboard-accessible; the visible button opens it explicitly. */
+.composer-file-input{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.composer-attach:disabled{opacity:.45;cursor:not-allowed}
