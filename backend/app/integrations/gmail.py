@@ -1,4 +1,5 @@
 import base64
+import secrets
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.security import create_access_token, hash_password
 from app.models import GmailConnection, User
 
 
@@ -113,6 +115,106 @@ async def complete_oauth(code: str, state: str, db: AsyncSession) -> dict:
         ))
     await db.commit()
     return {"connected": True, "email": email}
+
+
+def oauth_state_purpose(state: str) -> str | None:
+    try:
+        claims = jwt.decode(state, settings.secret_key, algorithms=["HS256"])
+        return claims.get("purpose")
+    except Exception:
+        return None
+
+
+def build_google_login_url() -> str:
+    """Start Google OpenID Connect login using the configured Google OAuth app."""
+    client_id, _, redirect_uri = _oauth_config()
+    nonce = secrets.token_urlsafe(24)
+    state = jwt.encode(
+        {"purpose": "astra-login", "nonce": nonce,
+         "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
+        settings.secret_key, algorithm="HS256",
+    )
+    params = {
+        "client_id": client_id, "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": "openid email profile",
+        "state": state, "nonce": nonce, "prompt": "select_account",
+    }
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
+
+
+def _verify_google_identity_token(id_token: str, jwks: dict, client_id: str, expected_nonce: str) -> dict:
+    """Verify Google's RS256 ID token against Google's published signing keys."""
+    try:
+        header = jwt.get_unverified_header(id_token)
+        if header.get("alg") != "RS256" or not header.get("kid"):
+            raise ValueError("Unsupported Google ID token signing header")
+        key_data = next(
+            (item for item in jwks.get("keys", []) if item.get("kid") == header["kid"]),
+            None,
+        )
+        if not key_data:
+            raise ValueError("Google signing key was not found")
+        signing_key = jwt.PyJWK.from_dict(key_data).key
+        claims = jwt.decode(
+            id_token,
+            signing_key,
+            algorithms=["RS256"],
+            audience=client_id,
+            issuer=["accounts.google.com", "https://accounts.google.com"],
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Google identity token verification failed") from exc
+    if claims.get("nonce") != expected_nonce:
+        raise HTTPException(status_code=401, detail="Google identity token nonce did not match")
+    if claims.get("email_verified") is not True:
+        raise HTTPException(status_code=403, detail="Use a Google account with a verified email address")
+    if not claims.get("email") or not claims.get("sub"):
+        raise HTTPException(status_code=401, detail="Google did not provide a verified account identity")
+    return claims
+
+
+async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
+    """Verify Google's OIDC identity and issue the existing Astra access token."""
+    client_id, client_secret, redirect_uri = _oauth_config()
+    try:
+        state_claims = jwt.decode(state, settings.secret_key, algorithms=["HS256"])
+        if state_claims.get("purpose") != "astra-login":
+            raise ValueError("Invalid state purpose")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid or expired Google login state") from exc
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        token_response = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={"code": code, "client_id": client_id, "client_secret": client_secret,
+                  "redirect_uri": redirect_uri, "grant_type": "authorization_code"},
+        )
+        if token_response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Google sign-in code exchange failed")
+        id_token = token_response.json().get("id_token")
+        if not id_token:
+            raise HTTPException(status_code=502, detail="Google did not return an identity token")
+        keys_response = await client.get("https://www.googleapis.com/oauth2/v3/certs")
+        if keys_response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Could not retrieve Google's signing keys")
+        identity = _verify_google_identity_token(
+            id_token, keys_response.json(), client_id, state_claims.get("nonce", "")
+        )
+
+    email = str(identity["email"]).strip().lower()
+    user = await db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(email=email, password_hash=hash_password(secrets.token_urlsafe(48)))
+        db.add(user)
+        try:
+            await db.commit()
+            await db.refresh(user)
+        except Exception:
+            await db.rollback()
+            user = await db.scalar(select(User).where(User.email == email))
+            if user is None:
+                raise HTTPException(status_code=409, detail="Could not create the Astra account for this Google identity")
+    return create_access_token(str(user.id))
 
 
 async def _get_gmail_access_token(connection: GmailConnection) -> str:

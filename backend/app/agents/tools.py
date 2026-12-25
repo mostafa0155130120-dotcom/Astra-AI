@@ -209,13 +209,12 @@ async def execute_native_agent(
 
 
 def should_persist_task_plan(message: str) -> bool:
-    """Persist generated tasks only for affirmative, explicit user requests."""
+    """Persist action items when the user asks for a plan or clearly requests reminders/tasks."""
     text = " ".join((message or "").lower().split())
     text = re.sub(r"[ًٌٍَُِّْٰ]", "", text)
     if not text:
         return False
 
-    # A phrase match alone is not consent: reject negations and deliberative questions.
     negative_patterns = (
         r"\b(?:do not|don't|dont|never|should not|shouldn't|must not|mustn't|avoid|without|no need to|not to)\b.{0,80}\b(?:creat(?:e|ing)|add(?:ing)?|mak(?:e|ing)|sav(?:e|ing)|turn(?:ing)?|convert(?:ing)?)\b.{0,40}\b(?:tasks?|to-?dos?)\b",
         r"\b(?:should|could|would)\s+i\b.{0,50}\b(?:create|add|make|save)\b.{0,30}\b(?:tasks?|to-?dos?)\b",
@@ -226,27 +225,33 @@ def should_persist_task_plan(message: str) -> bool:
         return False
 
     explicit_patterns = (
-        r"\bcreate\s+tasks?\b",
-        r"\badd\s+tasks?\b",
-        r"\bturn\s+(?:the\s+)?findings\s+into\s+tasks?\b",
-        r"\bconvert\s+(?:the\s+)?findings\s+into\s+tasks?\b",
-        r"\bsave\s+these\s+tasks?\b",
-        r"\badd\s+them\s+to\s+my\s+tasks?\b",
-        r"\bmake\s+tasks?\s+from\b",
-        r"(?:حول|حوّل|حولوا|حوّلوا)\s+(?:النتائج|النتايج|ها)\s+(?:(?:إلى|الى)\s+|ل)?(?:المهام|مهام|تاسكات)",
+        r"\b(?:create|add|make|save)\s+tasks?\b",
+        r"\b(?:remind me to|don't let me forget to|i need to remember to|todo\s*:)",
+        r"\b(?:make(?:\s+me)?|prepare|give me)\s+(?:a\s+)?(?:study\s+|project\s+|work\s+|weekly\s+|daily\s+)?plan\b|\bcreate\s+(?:a\s+)?(?:study|project|weekly|daily)\s+plan\b|\bplan\s+(?:my|our|the)\s+(?:study|week|day|project|work|schedule)\b",
+        r"\b(?:turn|convert)\s+(?:the\s+)?(?:findings|results|this)\s+into\s+(?:actionable\s+)?(?:tasks?|steps)\b",
+        r"\b(?:make|create)\s+(?:a\s+)?to-?do\s+list\b",
+        r"(?:حول|حوّل|حولوا|حوّلوا)\s+(?:النتائج|النتايج|ها|ده|دا)\s+(?:(?:إلى|الى)\s+|ل)?(?:المهام|مهام|تاسكات)",
         r"(?:سجل|ضيف|أضف|اضف|اعمل)\s+(?:لي\s+)?(?:المهام|مهام|تاسكات)",
+        r"(?:فكرني|فكّرني|ذكرني|ذكّرني)",
+        r"(?:اعمل|اعملي|جهز|جهزلي|حطلي|اكتبلي)\s+(?:لي\s+)?(?:خطة|جدول مهام)",
     )
     return any(re.search(pattern, text, re.IGNORECASE) for pattern in explicit_patterns)
 
 
 def extract_task_items(text: str, limit: int = 10) -> list[str]:
-    """Extract concise numbered or bulleted action items from a specialist plan."""
+    """Extract only explicitly numbered or bulleted action items from a specialist plan."""
     items = []
     seen = set()
     for line in (text or "").splitlines():
-        candidate = re.sub(r"^\s*(?:(?:\d{1,2}[.)])|[-*•])\s+", "", line).strip()
-        if candidate == line.strip():
-            candidate = re.sub(r"^\s*task\s+\d+\s*[:.)-]\s*", "", line, flags=re.IGNORECASE).strip()
+        candidate = line.strip()
+        marker = re.match(r"^(?:(?:\d{1,2}[.)])|[-*•])\s+", candidate)
+        if marker:
+            candidate = candidate[marker.end():].strip()
+        else:
+            task_marker = re.match(r"^task\s+\d+\s*[:.)-]\s*", candidate, flags=re.IGNORECASE)
+            if not task_marker:
+                continue
+            candidate = candidate[task_marker.end():].strip()
         candidate = re.sub(r"^\*\*(.+?)\*\*$", r"\1", candidate).strip(" \t-*•")
         candidate = re.sub(r"\s+", " ", candidate)
         if not 5 <= len(candidate) <= 240:

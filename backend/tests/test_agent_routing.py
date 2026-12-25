@@ -88,3 +88,12 @@ def test_arabic_gmail_mailbox_check_routes_to_email_agent():
 
 def test_english_gmail_inbox_check_routes_to_email_agent():
     assert route({"message": "Please check my inbox"}) == "email"
+
+
+def test_general_conversation_routes_to_registered_general_agent():
+    from app.agents.graph import AGENTS, GRAPH_NODES, route
+
+    message = "اشرحلي الفرق بين Machine Learning وDeep Learning بالمصري وباختصار"
+    assert route({"message": message}) == "general"
+    assert "general" in AGENTS
+    assert "general" in GRAPH_NODES

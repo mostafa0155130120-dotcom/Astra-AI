@@ -13,14 +13,14 @@ from app.models import User, Conversation, Message, Memory, Task, AgentRun, User
 from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ChatRequest, TaskCreate, MemoryCreate, GmailSendRequest
 from app.agents.graph import graph, route, build_collaboration_plan
 from app.agents.language import detect_response_style
-from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items
+from app.agents.tools import execute_native_agent, should_persist_task_plan, filter_new_task_items, extract_task_items
 from app.agents.memory_context import retrieve_memory_context
 from app.agents.retrieval import clean_extracted_text, rank_document_chunks, build_contextual_query, expand_parent_context, build_document_sources
 from app.agents.embeddings import embed_texts, embeddings_enabled
 from app.agents.document_intelligence import chunk_document_pages, chunk_table_rows, chunk_text_blocks
 from app.agents.data_analysis import build_csv_analysis_context
 from app.llm import generate_text
-from app.integrations.gmail import (build_authorization_url, complete_oauth, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
+from app.integrations.gmail import (build_authorization_url, complete_oauth, build_google_login_url, complete_google_login, oauth_state_purpose, send_gmail_message, is_gmail_approval_expired, search_gmail_messages, get_gmail_message, build_gmail_context, is_gmail_read_request)
 from app.agents.tool_registry import get_tool_policy, can_execute_automatically
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -131,11 +131,38 @@ async def gmail_connect(user: User = Depends(current_user)):
     return {"authorization_url": build_authorization_url(user.id)}
 
 
+@app.get("/auth/google")
+async def google_login():
+    """Return the Google OpenID Connect authorization URL for the sign-in screen."""
+    return {"authorization_url": build_google_login_url()}
+
+
 @app.get("/integrations/gmail/callback")
-async def gmail_callback(code: str, state: str, db: AsyncSession = Depends(get_db)):
-    """OAuth redirect endpoint. The signed, expiring state binds the callback to its user."""
-    await complete_oauth(code, state, db)
-    return RedirectResponse(url=settings.frontend_url.rstrip('/') + '/?gmail=connected', status_code=303)
+async def gmail_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Shared Google OAuth callback for Astra sign-in and the separate Gmail integration."""
+    if error:
+        return RedirectResponse(
+            url=settings.frontend_url.rstrip("/") + "/?auth_error=google_cancelled",
+            status_code=303,
+        )
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Google OAuth callback is missing required parameters")
+    purpose = oauth_state_purpose(state)
+    if purpose == "astra-login":
+        access_token = await complete_google_login(code, state, db)
+        return RedirectResponse(
+            url=settings.frontend_url.rstrip("/") + "/#astra_token=" + access_token + "&astra_state=" + state,
+            status_code=303,
+        )
+    if purpose == "gmail-connect":
+        await complete_oauth(code, state, db)
+        return RedirectResponse(url=settings.frontend_url.rstrip("/") + "/?gmail=connected", status_code=303)
+    raise HTTPException(status_code=400, detail="Invalid or expired Google OAuth state")
 
 
 @app.get("/integrations/gmail/status")
@@ -829,6 +856,9 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
             "file_type": file_type,
             "page_number": chunk.page_number,
             "content": clean_extracted_text(chunk.content),
+            "embedding": getattr(chunk, "embedding", None),
+            "embedding_model": getattr(chunk, "embedding_model", None),
+            "structure": getattr(chunk, "structure", None) or {},
         }
         for chunk, filename, file_type in result.all()
     ]
@@ -849,6 +879,34 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
         query_embedding=query_embedding,
         embedding_model=settings.embedding_model,
     )
+    # An explicitly attached file is the user's requested source. If the wording
+    # has no lexical overlap with its contents, still provide representative
+    # excerpts instead of silently asking the model to answer without the file.
+    if document_ids and not selected:
+        fallback_limit = 12 if summary_request else 6
+        if len(chunks) <= fallback_limit:
+            fallback_chunks = chunks
+        elif fallback_limit == 1:
+            fallback_chunks = [chunks[0]]
+        else:
+            indices = [
+                round(index * (len(chunks) - 1) / (fallback_limit - 1))
+                for index in range(fallback_limit)
+            ]
+            fallback_chunks = [chunks[index] for index in indices]
+        selected = [
+            {
+                **item,
+                "retrieval_score": 0.0,
+                "rerank_score": 0.0,
+                "retrieval_method": "attached_document_fallback",
+                "retrieval_reason": (
+                    "No lexical match was found; included representative excerpts "
+                    "from the explicitly attached document."
+                ),
+            }
+            for item in fallback_chunks
+        ]
     if not summary_request:
         selected = expand_parent_context(chunks, selected, window=2, max_context_chars=2600)
     if run_id is not None and selected:
@@ -1257,6 +1315,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         effective_agent = route(payload.message)  # Client-supplied agent selection is intentionally ignored.
         if active_attachment_ids and effective_agent == "general":
             effective_agent = "rag"
+        # Initialize every response field before either the native-tool or graph path.
+        # Graph nodes may omit optional quality metadata, and native tools bypass the graph.
+        agents_used = [effective_agent]
+        workflow_trace = []
+        workflow_status = "completed"
+        quality_checks = {}
+        task_creation = None
+        email_approval = None
         native_answer = None if active_attachment_ids else await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
@@ -1300,7 +1366,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         agent_message += (
                             "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, CSV, or XLSX file first."
                         )
-            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"selected_agent":effective_agent,"history":history})
+            memory_context = await retrieve_memory_context(db, user.id, payload.message)
+            result = await graph.ainvoke({"user_id":str(user.id),"message":agent_message,"original_user_message":payload.message,"selected_agent":effective_agent,"history":history,"conversation_history":history,"memory_context":memory_context})
             answer = result.get("response", "I could not generate a response.")
             run.agent = result.get("agent", effective_agent)
             agents_used = result.get("agents_used", [effective_agent])
@@ -1308,6 +1375,8 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             workflow_status = result.get("workflow_status", "completed")
             quality_checks = result.get("quality_checks", quality_checks)
             task_items = result.get("task_items", [])
+            if effective_agent == "task" and not task_items:
+                task_items = extract_task_items(answer)
             task_step_completed = (
                 "task" in agents_used
                 and (

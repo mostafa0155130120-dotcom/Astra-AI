@@ -1,242 +1,141 @@
 # Astra AI ✦
 
-Astra AI is an AI-powered assistant workspace for research, coding, document Q&A, tasks, personal memory, and CSV analysis. It combines a Next.js frontend, FastAPI backend, LangGraph routing, PostgreSQL, and Google Gemini.
+### One conversation. Multiple AI capabilities. One intelligent assistant.
 
-> Astra AI is an actively developed MVP. This README describes implemented functionality and distinguishes it from planned integrations.
+Astra AI is a multi-agent AI assistant designed to bring research, coding, document intelligence, data analysis, and personal productivity into one coherent conversational experience.
 
-## Features
+Instead of asking users to choose tools or navigate between specialized bots, Astra aims to understand the intent behind a request, coordinate the right capabilities, and return one clear, useful response.
 
-- **Agent routing:** Research, Coding, RAG, Task, Memory, Email, Data Analyst, and Browser roles.
-- **Research:** Live text search using DDGS.
-- **Document Q&A:** PDF, DOCX, TXT, and CSV upload with text extraction and lexical BM25-style retrieval.
-- **Tasks and memory:** Create, list, complete tasks; save, search, list, and delete memories.
-- **Coding assistance:** Programming explanations, code examples, and debugging help.
-- **CSV analysis:** Descriptive statistics and summaries.
-- **Webpage reading:** Read-only extraction from a public static webpage.
-- **Workspace:** Guest access, registration, login, and persistent conversation history.
-- **Language matching:** Arabic or English responses based on the latest user message.
+<p align="center">
+  <strong>Ask naturally. Astra figures out how to help.</strong>
+</p>
 
-**Implementation note:** The eight roles are routing destinations in a LangGraph workflow, not eight fully independent autonomous agents. Most roles share a common LLM response node. Task and Memory also have native database actions. RAG currently uses lexical retrieval, not embeddings or a vector database. Email drafting is available, but Gmail access and sending are not connected.
+---
 
-## Architecture
+## The idea
+
+Most AI tools solve one part of a workflow: searching for information, understanding documents, writing code, analyzing data, or organizing tasks.
+
+Astra brings these capabilities together behind a single assistant.
+
+A user can ask a question, provide a document, request research, or describe a task in natural language. The system interprets the request and delegates work to the relevant specialist workflows behind the scenes. The user stays in one conversation instead of managing the underlying tools.
+
+## What makes Astra different
+
+- **A unified assistant experience** — one conversational entry point rather than a collection of disconnected tools.
+- **Intent-driven orchestration** — specialist capabilities are selected internally according to the user's request.
+- **Grounded document answers** — retrieval-augmented generation (RAG) connects responses to relevant passages from uploaded files.
+- **Research with sources** — web research is designed to bring external evidence into the conversation, not just generate unsupported summaries.
+- **Action-aware productivity** — tasks and personal memory are handled through natural language, with explicit intent guiding persistent changes.
+- **A modular foundation** — capabilities are organized as specialist workflows that can evolve without changing how users interact with Astra.
+
+## Core capabilities
+
+| Area | What Astra is being built to do |
+| --- | --- |
+| Research | Search for information, inspect accessible public pages, and present source-aware findings. |
+| Document intelligence | Process supported files, retrieve relevant passages, and answer questions with document references. |
+| Coding | Explain code, investigate errors, and help develop solutions. |
+| Data analysis | Explore tabular data and produce useful statistical summaries. |
+| Tasks | Create and manage reminders and plans through conversation. |
+| Personal memory | Save and recall information when the user explicitly asks. |
+| Email | Connect to Gmail for mailbox search and reading, subject to configured permissions. |
+| Browser access | Retrieve content from accessible public webpages. |
+
+These are product capabilities under active development. Availability depends on the code branch, configuration, and connected provider credentials; see [Project status](#project-status).
+
+## How it works
+
+Astra is designed around a conversational orchestration layer. The frontend sends a request to the backend, where the assistant interprets intent and coordinates the relevant specialist workflows. Shared services handle model access, persistence, retrieval, and external integrations.
 
 ```mermaid
 flowchart TD
-    U[User] --> FE[Next.js Frontend]
-    FE --> PX[API Proxy]
-    PX --> API[FastAPI Backend]
-    API --> AUTH[Authentication]
-    AUTH --> SUP[LangGraph Supervisor]
-    SUP --> NATIVE[Task and Memory Actions]
-    SUP --> DOCS[Document Retrieval and CSV Analysis]
-    SUP --> AGENT[Agent Role Node]
-    AGENT --> SEARCH[DDGS Research]
-    AGENT --> PAGE[Read-only Page Fetch]
-    AGENT --> LLM[Gemini]
-    NATIVE --> DB[(PostgreSQL)]
-    DOCS --> DB
-    API --> DB
-    LLM --> API
-    API --> FE
+    U[User] --> UI[Conversational Interface]
+    UI --> API[Backend API]
+    API --> S[Assistant Orchestrator]
+    S --> R[Research]
+    S --> DOC[Document Intelligence / RAG]
+    S --> CODE[Coding]
+    S --> DATA[Data Analysis]
+    S --> TASK[Tasks]
+    S --> MEM[Personal Memory]
+    S --> EMAIL[Email]
+    S --> WEB[Web Access]
+    R --> EXT[External Sources]
+    DOC --> RET[Retrieval Pipeline]
+    RET --> DB[(PostgreSQL)]
+    TASK --> DB
+    MEM --> DB
+    S --> LLM[LLM Provider]
+    S --> API
+    API --> UI
 ```
 
-## Technology Stack
+The specialist workflows are coordinated parts of one application, not a set of separately hosted models. The architecture is intended to keep orchestration and integrations behind the assistant experience.
 
-- **Frontend:** Next.js 15, React 18, TypeScript
-- **Backend:** Python 3.11, FastAPI, Uvicorn
-- **Orchestration:** LangGraph
-- **LLM:** Google Gemini through LangChain
-- **Database:** PostgreSQL, SQLAlchemy 2, asyncpg
-- **Authentication:** JWT, Argon2
-- **Documents:** PyPDF, python-docx, CSV utilities
-- **Research:** DDGS
-- **Runtime:** Docker, Docker Compose
+## Technology
 
-## Requirements
+| Layer | Main technologies |
+| --- | --- |
+| Frontend | Next.js, React, TypeScript |
+| Backend | Python, FastAPI |
+| Agent orchestration | LangGraph |
+| Language model | Google Gemini |
+| Persistence | PostgreSQL, SQLAlchemy |
+| Retrieval | BM25, sparse TF-IDF, hybrid ranking, optional dense embeddings |
+| Integrations | Google OAuth, Gmail API, web search |
 
-- Python 3.11
-- Node.js and npm
-- PostgreSQL or Docker Compose
-- Google Gemini API key for generated AI responses
+## Project status
 
-## Installation
+<sub>Active development · MVP</sub>
 
-### Clone the repository
+Astra AI is an evolving project. The public `main` branch does not yet contain every capability described here. Some of the newer work is being developed in [PR #52](https://github.com/mostafa0155130120-dotcom/Astra-AI/pull/52) and [PR #53](https://github.com/mostafa0155130120-dotcom/Astra-AI/pull/53).
 
-```bash
-git clone https://github.com/mostafa0155130120-dotcom/Astra-AI.git
-cd Astra-AI
-```
+Current implementation notes:
 
-### Configure environment variables
+- Document ingestion supports PDF, DOCX, TXT, CSV, and XLSX, with chunking and source metadata.
+- Lexical retrieval is available; Gemini-based dense embeddings are optional and require provider configuration.
+- Tasks and memory are designed to be requested conversationally, rather than managed through separate manual panels.
+- Research and webpage access have practical limitations; search results and fetched pages are not a guarantee that every source can be accessed or verified.
+- Gmail and Google sign-in require OAuth configuration and end-to-end testing.
+- OCR for scanned PDFs, fully interactive browser automation, and production-grade operational hardening are not currently included.
 
-```bash
-cp .env.example .env
-```
+This README describes the project's direction and current implementation work. It does not claim that every capability is deployed or production-ready.
 
-Set the values in `.env`. Configure a secure `SECRET_KEY` and `DATABASE_URL`. Add `GOOGLE_API_KEY` and a supported `GEMINI_MODEL` to enable Gemini responses.
+## Project direction
 
-Important variables:
-- `SECRET_KEY` — JWT signing secret (at least 32 characters in production).
-- `DATABASE_URL` — PostgreSQL connection string.
-- `GOOGLE_API_KEY` — Gemini API key.
-- `GEMINI_MODEL` — Gemini model identifier.
-- `CORS_ORIGINS` — Allowed frontend origins.
-- `ASTRA_API_URL` — Backend URL used by the frontend proxy.
+The goal is to make Astra feel less like a toolbox and more like a capable assistant: understand what the user is trying to accomplish, bring the right capabilities together, keep useful context when asked, and communicate the result clearly.
 
-Never commit real credentials or secrets.
+The project is focused on improving:
 
-## Run with Docker Compose
+- Reliable intent detection and specialist coordination.
+- More grounded answers with traceable sources.
+- Useful document retrieval and context handling.
+- Safe, explicit execution of actions that affect user data.
+- A consistent, natural conversational experience.
+- Maintainable architecture and meaningful automated testing.
 
-```bash
-docker compose up --build
-```
+## Repository
 
-Open the services:
-- **Frontend:** http://localhost:3000
-- **FastAPI:** http://localhost:8000
-- **Swagger docs:** http://localhost:8000/docs
-- **Health:** http://localhost:8000/health
-- **Readiness:** http://localhost:8000/ready
-
-Stop services with `docker compose down`. To also delete the local database volume, run `docker compose down -v` (this removes its data).
-
-## Run in Development Mode
-
-Make sure PostgreSQL is running and `DATABASE_URL` is configured.
-
-### Backend
-
-```bash
-cd backend
-python -m venv .venv
-```
-
-Activate the environment:
-
-```powershell
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-```
-
-```bash
-# Linux / macOS
-source .venv/bin/activate
-```
-
-Install dependencies and start the API:
-
-```bash
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-```
-
-### Frontend
-
-In a second terminal:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-The frontend runs at http://localhost:3000. Set `ASTRA_API_URL` if the backend is not running at the default local address.
-
-## API
-
-Interactive API documentation: http://localhost:8000/docs
-
-Main endpoints:
-- `POST /auth/guest` — Create a guest workspace.
-- `POST /auth/register` — Register an account.
-- `POST /auth/login` — Sign in.
-- `POST /chat` — Send a message to Astra.
-- `GET /conversations` — List conversations.
-- `POST /documents` — Upload and index a document.
-- `GET /documents` — List uploaded documents.
-- `DELETE /documents/{document_id}` — Delete a document.
-- `GET /tasks`, `POST /tasks` — List and create tasks.
-- `PATCH /tasks/{task_id}/complete` — Complete a task.
-- `GET /memories`, `POST /memories` — List and save memories.
-
-Authenticated endpoints require `Authorization: Bearer <access_token>`.
-
-## Run Tests
-
-Backend:
-
-```bash
-cd backend
-python -m compileall -q app tests
-pytest -q
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm install
-npx tsc --noEmit
-npm run build
-```
-
-## Project Structure
+The codebase is organized into a frontend application and a backend service:
 
 ```text
 Astra-AI/
-├── backend/
-│   ├── app/
-│   │   ├── agents/       # Routing, research, retrieval, native actions
-│   │   ├── core/         # Settings and security
-│   │   ├── main.py       # FastAPI application and endpoints
-│   │   ├── models.py     # Database models
-│   │   ├── schemas.py    # API schemas
-│   │   └── llm.py        # Gemini integration
-│   ├── tests/
-│   ├── Dockerfile
-│   └── requirements.txt
-├── frontend/
-│   ├── app/
-│   │   ├── api/          # Backend API proxy
-│   │   ├── globals.css
-│   │   ├── layout.tsx
-│   │   └── page.tsx      # Main chat interface
-│   ├── Dockerfile
-│   └── package.json
-├── docs/
-│   ├── architecture.md
-│   ├── implementation-status.md
-│   └── production-readiness.md
-├── .github/workflows/
-├── docker-compose.yml
-├── render.yaml
-└── .env.example
+├── backend/       # FastAPI application, orchestration, agents, integrations
+├── frontend/      # Next.js conversational interface
+├── docs/          # Project and engineering documentation
+└── .github/       # CI workflows
 ```
 
-## Current Limitations
+For implementation details, local setup, environment configuration, and development commands, see the [development documentation](docs/) and the example environment file. The interactive API documentation is available at `/docs` when running the backend locally.
 
-- Routing is based on keyword and URL matching; autonomous multi-agent delegation is not implemented.
-- Retrieval is lexical; vector embeddings, vector search, hybrid retrieval, and reranking are not implemented.
-- Scanned PDFs are not processed with OCR.
-- Research returns metasearch snippets and does not verify every source page.
-- Browser reads one public static page; it does not automate a browser or interact with logged-in websites.
-- Email drafting is available, but Gmail access and sending are not connected.
-- CSV analysis is limited to descriptive statistics.
-- Chat execution is synchronous; durable background jobs and token streaming are not implemented.
-- Database migrations and some production-hardening features are pending.
+## Status and contributions
 
-## Roadmap
+Astra AI is under active development. Feedback, bug reports, and thoughtful contributions are welcome through [GitHub Issues](https://github.com/mostafa0155130120-dotcom/Astra-AI/issues) and pull requests.
 
-- Improve intent understanding and agent routing.
-- Build specialist agents with explicit tools and safe delegation.
-- Add vector and hybrid document retrieval.
-- Improve research source inspection and verification.
-- Integrate Gmail with OAuth and approval before sending.
-- Add secure browser automation.
-- Introduce durable workflows, streaming, retries, and execution tracking.
-- Improve monitoring, migrations, and production security.
+---
 
-## License
-
-No license file is currently included. All rights are reserved by the copyright holder unless a license is added.
+<p align="center">
+  <strong>Astra AI</strong><br/>
+  <sub>A more connected way to work with AI.</sub>
+</p>
