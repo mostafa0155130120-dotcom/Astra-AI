@@ -369,7 +369,7 @@ async def coordinator_node(state: AstraState) -> AstraState:
             "workflow_status": workflow_status,
         }
 
-    target_language = detect_response_style(original_request, state.get("conversation_history"))
+    target_language = detect_response_style(state.get("original_user_message") or original_request, state.get("conversation_history"))
     handoff_records = "\n\n".join(
         f"=== {specialist.upper()} AGENT OUTPUT ===\n{output}"
         for specialist, output in handoffs
@@ -479,7 +479,7 @@ def validate_research_citations(response: str, sources: list[dict[str, str]]) ->
 async def agent_node(state: AstraState) -> AstraState:
     agent = state.get("agent", "research")
     message = state.get("message", "")
-    target_language = detect_response_style(message, state.get("conversation_history"))
+    target_language = detect_response_style(state.get("original_user_message") or message, state.get("conversation_history"))
     live_search_requested = agent == "research" and should_search_web(message)
     research_sources = await collect_research_sources(message) if live_search_requested else []
     search_context = format_research_context(research_sources) if live_search_requested else ""
