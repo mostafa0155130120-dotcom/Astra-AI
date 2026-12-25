@@ -1284,6 +1284,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         effective_agent = route(payload.message)  # Client-supplied agent selection is intentionally ignored.
         if active_attachment_ids and effective_agent == "general":
             effective_agent = "rag"
+        # Initialize every response field before either the native-tool or graph path.
+        # Graph nodes may omit optional quality metadata, and native tools bypass the graph.
+        agents_used = [effective_agent]
+        workflow_trace = []
+        workflow_status = "completed"
+        quality_checks = {}
+        task_creation = None
+        email_approval = None
         native_answer = None if active_attachment_ids else await execute_native_agent(effective_agent, payload.message, user.id, db)
         if native_answer is not None:
             answer = native_answer
