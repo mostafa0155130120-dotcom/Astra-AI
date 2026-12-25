@@ -104,3 +104,8 @@ html,body{height:100%;margin:0;background:var(--aw-bg);color:var(--aw-text);font
 .auth-spinner{width:22px;height:22px;margin:26px auto 12px;border:2px solid #e5e2f7;border-top-color:#7669d8;border-radius:50%;animation:auth-spin .8s linear infinite}@keyframes auth-spin{to{transform:rotate(360deg)}}
 .signout-button{padding:7px 10px;border:1px solid #e7e8ef;border-radius:8px;background:#fff;color:#777e8e;font-size:10px;cursor:pointer}.signout-button:hover{border-color:#d1ccef;color:#665bc5}
 @media(max-width:520px){.auth-card{padding:30px 22px 24px}.auth-card h1{font-size:26px}}
+
+
+/* Keep the native picker keyboard-accessible; the visible button opens it explicitly. */
+.composer-file-input{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.composer-attach:disabled{opacity:.45;cursor:not-allowed}
