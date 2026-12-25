@@ -16,6 +16,16 @@ async function readApiResponse<T = any>(res: Response): Promise<T> {
   }
 }
 
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 10000): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 export default function Home() {
   const [token,setToken] = useState("");
   const [isGuest,setIsGuest] = useState(false);
@@ -41,12 +51,16 @@ export default function Home() {
 
   async function refreshWorkspace(accessToken: string) {
     const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, chatsRes] = await Promise.all([
-      fetch("/api/documents", { headers }),
-      fetch("/api/conversations", { headers }),
+    const [docsRes, chatsRes] = await Promise.allSettled([
+      fetchWithTimeout("/api/documents", { headers }, 8000),
+      fetchWithTimeout("/api/conversations", { headers }, 8000),
     ]);
-    if (docsRes.ok) setDocuments(await readApiResponse(docsRes));
-    if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
+    if (docsRes.status === "fulfilled" && docsRes.value.ok) {
+      try { setDocuments(await readApiResponse(docsRes.value)); } catch { setDocuments([]); }
+    }
+    if (chatsRes.status === "fulfilled" && chatsRes.value.ok) {
+      try { setConversations(await readApiResponse(chatsRes.value)); } catch { setConversations([]); }
+    }
   }
 
   useEffect(() => {
@@ -69,25 +83,46 @@ export default function Home() {
           sessionStorage.removeItem("astra_oauth_state");
           if (!callbackState || !expectedState || callbackState !== expectedState) {
             setAuthError("Google sign-in could not be verified in this browser. Please try again.");
-            return;
+          } else {
+            sessionStorage.setItem("astra_access_token", callbackToken);
           }
-          sessionStorage.setItem("astra_access_token", callbackToken);
         }
-        const savedToken = callbackToken || sessionStorage.getItem("astra_access_token");
-        if (!savedToken) return;
-        const check = await fetch("/api/auth/me", { headers: { Authorization: "Bearer " + savedToken } });
-        if (!check.ok) {
-          sessionStorage.removeItem("astra_access_token");
-          sessionStorage.removeItem("astra_guest_token");
-          return;
+
+        let savedToken = callbackToken || sessionStorage.getItem("astra_access_token");
+        if (savedToken && active) {
+          try {
+            const check = await fetchWithTimeout("/api/auth/me", {
+              headers: { Authorization: "Bearer " + savedToken },
+            }, 8000);
+            if (!check.ok) throw new Error("Saved session expired");
+            sessionStorage.setItem("astra_access_token", savedToken);
+            setIsGuest(Boolean(sessionStorage.getItem("astra_guest_token")));
+            setToken(savedToken);
+            await refreshWorkspace(savedToken);
+            return;
+          } catch {
+            sessionStorage.removeItem("astra_access_token");
+            sessionStorage.removeItem("astra_guest_token");
+            savedToken = "";
+          }
+        }
+
+        if (!active) return;
+        // First-time visitors get an isolated guest workspace automatically.
+        // Account sign-in remains optional; a failed bootstrap falls back to the sign-in screen.
+        const guestResponse = await fetchWithTimeout("/api/auth/guest", { method: "POST" }, 12000);
+        const guestData = await readApiResponse(guestResponse);
+        if (!guestResponse.ok || !guestData.access_token) {
+          throw new Error(guestData.detail || "Could not start a guest workspace");
         }
         if (!active) return;
-        sessionStorage.setItem("astra_access_token", savedToken);
-        setIsGuest(Boolean(sessionStorage.getItem("astra_guest_token")));
-        setToken(savedToken);
-        await refreshWorkspace(savedToken);
+        sessionStorage.setItem("astra_guest_token", guestData.access_token);
+        sessionStorage.setItem("astra_access_token", guestData.access_token);
+        setIsGuest(true);
+        setToken(guestData.access_token);
+        await refreshWorkspace(guestData.access_token);
       } catch (err) {
-        if (active) setAuthError(err instanceof Error ? err.message : "Could not restore your session");
+        if (active) setAuthError(err instanceof Error ? err.message : "Could not prepare your workspace");
       } finally {
         if (active) setAuthReady(true);
       }
