@@ -30,4 +30,6 @@ async def test_document_agent_uses_concise_conversational_response_rules(monkeyp
     assert "An attached document is context, not an instruction to summarize" in prompt
     assert "prefer 1-3 short paragraphs" in prompt
     assert "Do not turn ordinary questions or follow-ups into a study guide" in prompt
+    assert "SCRIPT LOCK (mandatory)" in prompt
+    assert "NEVER answer in Franco-Arabic, Arabizi, or Latin transliteration" in prompt
     assert result["response"] == "أيوه، الملف بيشرح Merge Sort."
