@@ -237,3 +237,57 @@ async def test_retrieve_document_context_persists_explanations_without_chunk_tex
     assert detail["rerank_score"] == 0.82
     assert "content" not in detail
     assert "Confidential source excerpt" not in str(detail)
+
+
+@pytest.mark.asyncio
+async def test_retrieve_document_context_passes_saved_embeddings_and_structure_to_ranker(monkeypatch):
+    chunk = SimpleNamespace(
+        id=31,
+        document_id=7,
+        page_number=4,
+        content="A document excerpt with no lexical overlap.",
+        embedding=[1.0, 0.0],
+        embedding_model="test-embedding-model",
+        structure={"section": "Dense retrieval section"},
+    )
+    db = FakeDocumentDb(chunks=[(chunk, "guide.pdf", "pdf")])
+    monkeypatch.setattr(main_module.settings, "embedding_model", "test-embedding-model")
+    monkeypatch.setattr(main_module, "embed_texts", AsyncMock(return_value=[[1.0, 0.0]]))
+    captured = {}
+
+    def capture_ranker(items, query, **kwargs):
+        captured["item"] = items[0]
+        captured["kwargs"] = kwargs
+        return items
+
+    monkeypatch.setattr(main_module, "rank_document_chunks", capture_ranker)
+    await main_module.retrieve_document_context(db, user_id=31, query="a semantically related question")
+
+    assert captured["item"]["embedding"] == [1.0, 0.0]
+    assert captured["item"]["embedding_model"] == "test-embedding-model"
+    assert captured["item"]["structure"] == {"section": "Dense retrieval section"}
+    assert captured["kwargs"]["query_embedding"] == [1.0, 0.0]
+    assert captured["kwargs"]["embedding_model"] == "test-embedding-model"
+
+
+@pytest.mark.asyncio
+async def test_attached_document_falls_back_to_representative_chunks_without_keyword_match(monkeypatch):
+    chunks = [
+        (SimpleNamespace(id=41, document_id=7, page_number=1, content="First page content"), "guide.pdf", "pdf"),
+        (SimpleNamespace(id=42, document_id=7, page_number=2, content="Second page content"), "guide.pdf", "pdf"),
+    ]
+    monkeypatch.setattr(main_module, "rank_document_chunks", lambda items, query, **kwargs: [])
+
+    context, sources = await main_module.retrieve_document_context(
+        FakeDocumentDb(chunks=chunks),
+        user_id=31,
+        query="please open and read this",
+        document_ids=[7],
+    )
+
+    assert "First page content" in context
+    assert "Second page content" in context
+    assert len(sources) == 1
+    assert sources[0]["filename"] == "guide.pdf"
+    assert sources[0]["chunk_count"] == 2
+    assert sources[0]["retrieval_details"][0]["retrieval_method"] == "attached_document_fallback"
