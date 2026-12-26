@@ -313,7 +313,8 @@ async def collect_research_sources(query: str) -> list[dict]:
         return {**result, "content": "", "status": "snippet_only"}
 
     fetched = await asyncio.gather(*(fetch_one(item) for item in selected))
-    by_url = {_canonical_url(item["url"]): item for item in fetched}
+    by_url = {_canonical_url(item["url"]): {**result,"domain":_extract_domain(result["url"])}
+              for item,result in zip(selected,fetched)}
     return [by_url.get(_canonical_url(item["url"]), {**item, "content": "", "status": "snippet_only"}) for item in results]
 
 
@@ -349,3 +350,15 @@ def format_research_context(sources: list[dict]) -> str:
                   "Never invent dates. For latest/current requests, state the newest dated evidence available and disclose "
                   "when dates are missing; do not claim this is definitively the latest information on the entire web.")
     return "\n\n".join(blocks)
+
+
+async def deep_research(query: str) -> list[dict]:
+    """A bounded three-query expansion. Only raw user search terms are used."""
+    core = re.sub(r"^(deep research(?: on)?|بحث معمق عن|اعمل بحث شامل عن)\s*", "", query, flags=re.I).strip()[:275]
+    if not core:
+        return []
+    variants = [core, core+" official documentation", core+" study evidence limitations"]
+    searches = await asyncio.gather(*(collect_research_sources(q) for q in variants), return_exceptions=True)
+    merged = [r for batch in searches if isinstance(batch,list) for r in batch]
+    ranked = _rank_and_dedupe(merged,core)
+    return sorted(ranked,key=lambda r:r.get("status")!="page_fetched")
