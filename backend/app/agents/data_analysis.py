@@ -403,33 +403,31 @@ def build_csv_analysis_context(documents: list[tuple[str, list]], query: str = "
     """Profile uploaded CSV/XLSX data and add exact, deterministic requested calculations."""
     reports = []
     for filename, serialized_rows in documents:
-        rows = _table_rows_from_chunks(serialized_rows)
-        if not rows:
-            continue
-        sheets: list[tuple[str, list[list[str]]]] = []
-        current_name = "default"
-        current_rows: list[list[str]] = []
-        has_sheet_markers = any(
-            len(row) >= 2 and row[0] == "__ASTRA_WORKSHEET__"
-            for row in rows
-        )
-        if has_sheet_markers:
-            for row in rows:
-                if len(row) >= 2 and row[0] == "__ASTRA_WORKSHEET__":
-                    if current_rows:
-                        sheets.append((current_name, current_rows))
-                    current_name = row[1] or "unnamed"
-                    current_rows = []
-                else:
-                    current_rows.append(row)
-            if current_rows:
-                sheets.append((current_name, current_rows))
-        else:
-            sheets.append((current_name, rows))
+        groups = {}
+        legacy = []
+        for item in serialized_rows:
+            if isinstance(item,tuple) and len(item)==2 and isinstance(item[1],dict) and "values" in item[1]:
+                groups.setdefault(item[1].get("section") or "default", []).append(item)
+            else:
+                legacy.append(item)
+        sheets = [(name, _table_rows_from_chunks(group)) for name,group in groups.items()]
+        name, rows = "default", []
+        for row in _table_rows_from_chunks(legacy):
+            if len(row)>=2 and row[0]=="__ASTRA_WORKSHEET__":
+                if rows:
+                    sheets.append((name,rows))
+                name,rows = row[1] or "unnamed", []
+            else:
+                rows.append(row)
+        if rows:
+            sheets.append((name,rows))
+        has_sheet_markers = filename.lower().endswith(".xlsx") or len(sheets)>1
         for sheet_name, sheet_rows in sheets:
             if not sheet_rows:
                 continue
             report_name = filename if not has_sheet_markers else f"{filename} — worksheet: {sheet_name}"
+            if len(sheet_rows)>5001:
+                reports.append(f"{report_name}: only the first 5000 rows are included.")
             reports.append(analyze_csv_rows(report_name, sheet_rows[:5001]))
             question_result = answer_table_question(report_name, sheet_rows[:5001], query)
             if question_result:

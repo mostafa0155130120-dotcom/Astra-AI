@@ -11,7 +11,7 @@ _API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:batc
 
 
 def embeddings_enabled() -> bool:
-    return bool(settings.google_api_key)
+    return bool(settings.google_api_key and not settings.local_model)
 
 
 def _valid_vector(values) -> list[float] | None:

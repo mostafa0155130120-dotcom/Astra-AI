@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/astra_ai"
     google_api_key: str | None = None
+    local_model: str | None = None
     google_oauth_client_id: str | None = None
     google_oauth_client_secret: str | None = None
     google_oauth_redirect_uri: str | None = None
