@@ -1,11 +1,13 @@
 from app.agents.ingestion import FORMATS, parse_file
 from app.agents.calculator import calculate
+from app.agents.offline import local_evidence
 from app.api import runs, auth, artifacts
 from app.models import RunReceipt, LoginTicket
 from app.llm import ModelUnavailable, on_delta
 from sqlalchemy.exc import IntegrityError
 from app.db import SessionLocal
 import time
+import os
 import asyncio
 from app.agents.overview import is_document_overview_request, select_document_overview_chunks
 from contextlib import asynccontextmanager
@@ -93,9 +95,14 @@ def _decode_text_bytes(raw: bytes) -> str:
 def _extract_docx_text(raw: bytes) -> str:
     """Extract paragraphs and table cells from DOCX files."""
     docx_file = DocxDocument(BytesIO(raw))
-    parts = [p.text.strip() for p in docx_file.paragraphs if p.text.strip()]
-    for table in docx_file.tables:
-        for row in table.rows:
+    from docx.text.paragraph import Paragraph
+    parts = []
+    for block in docx_file.iter_inner_content():
+        if isinstance(block,Paragraph):
+            if block.text.strip():
+                parts.append(block.text.strip())
+            continue
+        for row in block.rows:
             cells = [" ".join(cell.text.split()) for cell in row.cells]
             if any(cells):
                 parts.append(" | ".join(cells))
@@ -126,14 +133,31 @@ def _extract_pdf_page_text(page) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_ensure_agent_run_conversation_column)
+    # Only local development may bootstrap tables. A preview might share
+    # infrastructure with production, so hosted DDL requires a migration job.
+    if settings.app_env.lower()=="development" and not os.getenv("VERCEL"):
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_ensure_agent_run_conversation_column)
     yield
     await engine.dispose()
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Authorization","Content-Type"])
+
+@app.middleware("http")
+async def trace_request(request,call_next):
+    rid=secrets.token_hex(12)
+    started=time.monotonic()
+    response=await call_next(request)
+    response.headers["X-Request-ID"]=rid
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["Cache-Control"]="no-store"
+    template=getattr(request.scope.get("route"),"path","unknown")
+    logger.info("id=%s method=%s route=%s status=%d headers_ms=%d",rid,request.method,template,
+                response.status_code,round((time.monotonic()-started)*1000))
+    return response
 
 @app.post("/integrations/gmail/connect")
 async def gmail_connect(user: User = Depends(current_user)):
@@ -478,12 +502,13 @@ async def reject_gmail_send(approval_id: int, db: AsyncSession = Depends(get_db)
 
 @app.get("/health")
 async def health():
-    return {"status":"ok","service":"astra-api"}
+    return {"status":"ok","service":"astra-api","revision":os.getenv("VERCEL_GIT_COMMIT_SHA","local")}
 
 @app.get("/ready")
 async def ready(db: AsyncSession = Depends(get_db)):
     try:
-        await db.execute(text("SELECT 1"))
+        await db.execute(text("SELECT request_id FROM run_receipts LIMIT 0"))
+        await db.execute(text("SELECT key FROM revoked_sessions LIMIT 0"))
         return {"status":"ready","database":"ok"}
     except Exception:
         raise HTTPException(status_code=503, detail="Database unavailable")
@@ -528,7 +553,7 @@ async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depen
     filename = Path(file.filename or "upload").name
     suffix = Path(filename).suffix.lower()
     if suffix not in FORMATS or len(filename)>255:
-        raise HTTPException(415,"Supported formats: PDF, DOCX, TXT, Markdown, CSV, XLSX, PNG and JPEG")
+        raise HTTPException(415,"Supported formats: PDF, DOCX, TXT, Markdown, CSV, XLSX, PPTX, JSON, PNG and JPEG")
     raw = await file.read(10 * 1024 * 1024 + 1)
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
@@ -1015,7 +1040,7 @@ async def retrieve_document_context(db: AsyncSession, user_id: int, query: str, 
     return "\n\n".join(excerpts), sources
 
 
-async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: str = "", document_ids: list[int] | None = None):
+async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: str = "", document_ids: list[int] | None = None, tables=None):
     statement = select(UserDocument).where(
         UserDocument.user_id == user_id,
         UserDocument.file_type.in_(["csv", "xlsx"]),
@@ -1035,7 +1060,7 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: s
             .limit(20000)
         )
         datasets.append((document.filename, [(row[0], row[1]) for row in result.all()]))
-    return build_csv_analysis_context(datasets, query=query)
+    return build_csv_analysis_context(datasets, query=query, tables=tables)
 
 
 async def prepare_email_approval_from_agent(message: str, draft: str, user_id: int, db: AsyncSession):
@@ -1324,15 +1349,17 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         history_rows = list(await db.scalars(select(Message).where(Message.conversation_id == conversation.id, Message.id < current_message.id).order_by(Message.id.desc()).limit(10)))
         history = [{"role": m.role, "content": m.content[:4000]} for m in reversed(history_rows)]
         evidence = ""
+        tables = []
+        context = ""
         effective_agent = route(payload.message)  # Client-supplied agent selection is intentionally ignored.
         if is_gmail_read_request(payload.message):
             effective_agent = "email"
         if not requested_attachment_ids and effective_agent not in {"rag","data_analyst","coordinator"}:
             if effective_agent != "general" or not re.search(
-                r"\b(it|that|these|its|previous|accuracy|results?|page|explain|continue|more|sum|average|total|mean|top|count)\b|ده|النتائج|كمل|الدقة|صفحة|اللي|اشرح|وضح|فيه|تاني|قارن|لخص",payload.message,re.I):
+                r"\b(it|that|these|its|previous|accuracy|results?|page|explain|continue|more|sum|average|total|mean|median|iqr|top|count)\b|ده|النتائج|كمل|الدقة|صفحة|اللي|اشرح|وضح|فيه|تاني|قارن|لخص",payload.message,re.I):
                 active_attachment_ids = []
         if active_attachment_ids and effective_agent in {"rag","general"} and re.search(
-            r"\b(sum|total|average|mean|median|minimum|maximum|top|count)\b|متوسط|مجموع|إجمالي|اعلي|أعلى", payload.message,re.I):
+            r"\b(sum|total|average|mean|median|iqr|minimum|maximum|top|count)\b|الوسيط|المدى الربيعي|متوسط|مجموع|إجمالي|اعلي|أعلى", payload.message,re.I):
             tabular = await db.scalar(select(UserDocument.id).where(UserDocument.user_id==user_id,
                 UserDocument.id.in_(active_attachment_ids),UserDocument.file_type.in_(["csv","xlsx"])))
             if tabular:
@@ -1363,7 +1390,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                 mailbox = "\n\n" + await build_gmail_context(user_id,payload.message,db)
                 tool_trace.append({"tool":"gmail.read","operation":"read","status":"completed","verified":True})
             if "data_analyst" in plan:
-                csv_context = await retrieve_csv_analysis_context(db, user.id, payload.message, document_ids=active_attachment_ids or None)
+                csv_context = await retrieve_csv_analysis_context(db, user.id, payload.message, document_ids=active_attachment_ids or None, tables=tables)
                 if csv_context:
                     evidence += (
                         "\n\nThe following descriptive statistics were computed deterministically from this user's uploaded CSV files. "
@@ -1399,7 +1426,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                         evidence += (
                             "\n\nNo uploaded files were found. Ask the user to upload a PDF, DOCX, TXT, CSV, or XLSX file first."
                         )
-            memory_context = await retrieve_memory_context(db, user.id, payload.message)
+            memory_context = await retrieve_memory_context(db, user.id, payload.message) if payload.use_memory else ""
             if receipt and effective_agent != "coordinator":
                 delta_handle = on_delta.set(progress)
             try:
@@ -1407,6 +1434,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
                     "original_user_message":payload.message, "selected_agent":effective_agent,
                     "history":history, "conversation_history":history, "memory_context":memory_context,
                     "evidence":evidence[:48000], "mailbox_context":mailbox})
+            except ModelUnavailable:
+                if effective_agent not in {"rag","data_analyst"} or not active_attachment_ids:
+                    raise
+                answer = local_evidence(context, csv_context, detect_response_style(payload.message,history),
+                    overview=is_document_overview_request(payload.message))
+                if not answer:
+                    raise
+                result={"response":answer,"agent":effective_agent,"quality_checks":{"mode":"local_evidence"}}
             finally:
                 if delta_handle:
                     on_delta.reset(delta_handle)
@@ -1524,7 +1559,7 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         response = {"message_id":assistant_message.id,"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,
             "agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,
             "workflow_status":workflow_status,"quality_checks":quality_checks,
-            "task_creation":task_creation,"email_approval":email_approval,"response":answer,
+            "task_creation":task_creation,"email_approval":email_approval,"response":answer,"tables":tables,
             "web_sources":research_sources,"document_sources":[{k:v for k,v in item.items()
                 if k in {"document_id","filename","page_numbers"}} for item in document_sources]}
         if receipt:
@@ -1671,6 +1706,15 @@ async def add_memory(payload: MemoryCreate, db: AsyncSession = Depends(get_db), 
     item = Memory(user_id=user.id, category=payload.category, content=payload.content)
     db.add(item); await db.commit(); await db.refresh(item)
     return {"id":item.id,"category":item.category,"content":item.content}
+
+@app.patch("/memories/{memory_id}")
+async def edit_memory(memory_id: int, payload: MemoryCreate, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
+    item = await db.scalar(select(Memory).where(Memory.id == memory_id, Memory.user_id == user.id).with_for_update())
+    if item is None:
+        raise HTTPException(404,"Memory not found")
+    item.content, item.category = payload.content, payload.category
+    await db.commit()
+    return {"id":item.id,"content":item.content,"category":item.category}
 
 @app.delete("/memories/{memory_id}")
 async def delete_memory(memory_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):

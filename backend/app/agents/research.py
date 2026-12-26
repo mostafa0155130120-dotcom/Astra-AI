@@ -313,7 +313,8 @@ async def collect_research_sources(query: str) -> list[dict]:
         return {**result, "content": "", "status": "snippet_only"}
 
     fetched = await asyncio.gather(*(fetch_one(item) for item in selected))
-    by_url = {_canonical_url(item["url"]): item for item in fetched}
+    by_url = {_canonical_url(item["url"]): {**result,"domain":_extract_domain(result["url"])}
+              for item,result in zip(selected,fetched)}
     return [by_url.get(_canonical_url(item["url"]), {**item, "content": "", "status": "snippet_only"}) for item in results]
 
 

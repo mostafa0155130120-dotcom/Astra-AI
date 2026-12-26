@@ -33,6 +33,7 @@ import {
   ApiError,
   FileInfo,
 } from "./client";
+import { MemorySettings } from "./memory";
 import { Answer } from "./answer";
 import { ExportMenu } from "./export";
 import { Auth } from "./auth";
@@ -44,6 +45,7 @@ type Run = {
   result?: Result;
 };
 type Pending = {
+  use_memory?: boolean;
   key: string;
   message: string;
   conversation_id?: number;
@@ -207,6 +209,10 @@ function Workspace({
     picker = useRef<HTMLInputElement>(null),
     area = useRef<HTMLTextAreaElement>(null),
     scroll = useRef<HTMLDivElement>(null);
+  const memoryKey = "astra:memory:" + user.id;
+  const [personalize, toggleMemory] = useState(
+    () => localStorage.getItem(memoryKey) !== "off",
+  );
   const pendingKey = "pending:" + user.id,
     drafts = "draft:" + user.id + ":";
   const alive = useRef(true),
@@ -250,7 +256,31 @@ function Workspace({
       setMessages([{ role: "user", content: req.message, files: req.files }]);
       setBusy(true);
       key.current = req.key;
-      watch(req);
+      if (req.conversation_id) {
+        setId(req.conversation_id);
+        api<Message[]>("conversations/" + req.conversation_id + "/messages")
+          .then((rows) => {
+            if (key.current !== req.key) return;
+            const pendingMessage = {
+              role: "user" as const,
+              content: req.message,
+              files: req.files,
+            };
+            const last = rows.at(-1);
+            if (last?.role === "user" && last.content === req.message)
+              setMessages(rows);
+            else if (
+              last?.role !== "assistant" ||
+              rows.at(-2)?.content !== req.message
+            )
+              setMessages([...rows, pendingMessage]);
+            else setMessages(rows.slice(0, -1));
+          })
+          .catch(warn)
+          .finally(() => {
+            if (key.current === req.key) watch(req);
+          });
+      } else watch(req);
     } else setText(sessionStorage.getItem(drafts + "new") || "");
     return () => {
       alive.current = false;
@@ -269,7 +299,28 @@ function Workspace({
     }
   }, [text]);
   useEffect(() => {
+    const dialog = document.querySelector<HTMLElement>("[role=dialog]");
+    const previous = document.activeElement as HTMLElement | null;
+    const focusable = () =>
+      Array.from(
+        dialog?.querySelectorAll<HTMLElement>(
+          "button:enabled,input:enabled,textarea,summary",
+        ) ?? [],
+      ).filter((x) => x.getClientRects().length > 0);
+    if (dialog) focusable()[0]?.focus();
     const escape = (e: KeyboardEvent) => {
+      if (dialog && e.key === "Tab") {
+        const list = focusable(),
+          first = list[0],
+          last = list[list.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
       if (e.key === "Escape") {
         setPreview(undefined);
         setOpen(false);
@@ -277,8 +328,11 @@ function Workspace({
       }
     };
     window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, []);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      if (dialog) previous?.focus();
+    };
+  }, [settings, !!preview]);
   function draft(s: string) {
     setText(s);
     sessionStorage.setItem(drafts + (id ?? "new"), s);
@@ -367,7 +421,14 @@ function Workspace({
         source.close();
         fail(
           { ...req, conversation_id: s.conversation_id },
-          new Error(s.status),
+          new Error(
+            s.status === "failed"
+              ? t(
+                  "Could not complete this request.",
+                  "الطلب ما اكتملش. جرّب تاني.",
+                )
+              : s.status,
+          ),
         );
         return;
       }
@@ -395,7 +456,14 @@ function Workspace({
         if (s.status !== "running") {
           fail(
             { ...req, conversation_id: s.conversation_id },
-            new Error(s.status),
+            new Error(
+              s.status === "failed"
+                ? t(
+                    "Could not complete this request.",
+                    "الطلب ما اكتملش. جرّب تاني.",
+                  )
+                : s.status,
+            ),
           );
           return;
         }
@@ -423,6 +491,7 @@ function Workspace({
         attachment_ids: req.attachment_ids,
         conversation_id: req.conversation_id,
         client_message_id: req.key,
+        use_memory: req.use_memory ?? true,
       });
       finish(req, r);
     } catch (e) {
@@ -460,6 +529,7 @@ function Workspace({
         text.trim() || t("Explain the attached file", "اشرحلي الملف ده");
       const req = {
         key: crypto.randomUUID(),
+        use_memory: personalize,
         message,
         conversation_id: id,
         attachment_ids: uploaded.map((f) => f.id),
@@ -487,7 +557,7 @@ function Workspace({
         (f) =>
           !f.size ||
           f.size > 10485760 ||
-          !/[.](pdf|docx|txt|xlsx|csv|md|png|jpe?g)$/i.test(f.name),
+          !/[.](pdf|docx|pptx|json|txt|xlsx|csv|md|png|jpe?g)$/i.test(f.name),
       )
     ) {
       setError(
@@ -779,7 +849,7 @@ function Workspace({
                 ref={picker}
                 type="file"
                 multiple
-                accept=".pdf,.docx,.txt,.csv,.xlsx,.md,.jpg,.jpeg,.png"
+                accept=".pptx,.json,.pdf,.docx,.txt,.csv,.xlsx,.md,.jpg,.jpeg,.png"
                 onChange={(e) => {
                   addFiles(e.target.files);
                   e.target.value = "";
@@ -821,7 +891,12 @@ function Workspace({
       </section>
       {settings && (
         <div className="overlay">
-          <section role="dialog" aria-modal="true" className="panel">
+          <section
+            role="dialog"
+            aria-label={t("Settings", "الإعدادات")}
+            aria-modal="true"
+            className="panel"
+          >
             <button onClick={() => setSettings(false)} aria-label="Close">
               <X />
             </button>
@@ -866,6 +941,14 @@ function Workspace({
                 </button>
               </>
             )}
+            <MemorySettings
+              ar={ar}
+              enabled={personalize}
+              toggle={(v) => {
+                toggleMemory(v);
+                localStorage.setItem(memoryKey, v ? "on" : "off");
+              }}
+            />
             <h3>{t("Uploaded files", "ملفاتك")}</h3>
             {docs.map((doc) => (
               <div className="bar" key={doc.id}>
@@ -918,7 +1001,12 @@ function Workspace({
       )}
       {preview && (
         <div className="overlay">
-          <section className="editor panel" role="dialog" aria-modal="true">
+          <section
+            className="editor panel"
+            aria-label={preview.title}
+            role="dialog"
+            aria-modal="true"
+          >
             <div className="bar">
               <strong>{preview.title}</strong>
               <button

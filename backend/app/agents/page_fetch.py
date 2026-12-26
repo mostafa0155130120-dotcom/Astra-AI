@@ -1,6 +1,6 @@
 """SSRF-conscious, read-only HTML/text page fetching for the Browser agent.
 
-This fetcher deliberately refuses redirects and non-public destinations. It pins
+Every hop is validated and non-public destinations are refused. The reader pins
 the TCP connection to an IP address that passed validation, rather than letting
 the HTTP client resolve the hostname a second time.
 """
@@ -13,7 +13,7 @@ import ssl
 import threading
 import time
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 
 MAX_RESPONSE_BYTES = 512 * 1024
@@ -182,6 +182,22 @@ def _abort_connection(connection):
 
 def _extract_page(url: str) -> dict[str, str]:
     deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
+    seen=set()
+    for _ in range(4):
+        if url in seen:
+            break
+        seen.add(url)
+        result=_read_hop(url,deadline)
+        if "redirect" not in result:
+            return result
+        destination=urljoin(url,result["redirect"])
+        if urlsplit(url).scheme=="https" and urlsplit(destination).scheme!="https":
+            raise ValueError("Unsafe redirect")
+        url=destination
+    raise ValueError("Too many redirects")
+
+
+def _read_hop(url,deadline):
     connection = None
     timer = None
     try:
@@ -215,7 +231,10 @@ def _extract_page(url: str) -> dict[str, str]:
             connection.sock.settimeout(remaining)
         response = connection.getresponse()
         if 300 <= response.status < 400:
-            raise ValueError("This page redirects. Open the destination link directly instead.")
+            location=response.getheader("Location")
+            if response.status in (301,302,303,307,308) and location and len(location)<4096:
+                return {"redirect":location}
+            raise ValueError("This page redirects without a usable destination.")
         if response.status < 200 or response.status >= 300:
             raise ValueError(f"The website returned HTTP {response.status}.")
         content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()

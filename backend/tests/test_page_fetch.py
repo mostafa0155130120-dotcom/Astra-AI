@@ -178,3 +178,23 @@ def test_dns_lookup_rejects_when_bounded_capacity_is_exhausted(monkeypatch):
     monkeypatch.setattr(page_fetch, "_DNS_SLOTS", NoCapacity())
     with pytest.raises(TimeoutError, match="capacity"):
         page_fetch._resolve_public_ip("busy.example", 443)
+
+
+def test_redirect_validates_each_destination(monkeypatch):
+    seen=[]
+    def resolve(host,port):
+        seen.append(host)
+        if host!="public.example":
+            raise ValueError("private destination")
+        return "93.184.216.34"
+    monkeypatch.setattr(page_fetch,"_resolve_public_ip",resolve)
+    def redirect(url):
+        response=_FakeResponse(status=302)
+        response.getheader=lambda header:url
+        return _FakeConnection(response)
+    connections=iter([redirect("/second"),_FakeConnection(_FakeResponse()),redirect("https://private.example/")])
+    monkeypatch.setattr(page_fetch,"_PinnedHTTPSConnection",lambda *a:next(connections))
+    assert page_fetch._extract_page("https://public.example/start")["url"]=="https://public.example/second"
+    with pytest.raises(ValueError,match="private destination"):
+        page_fetch._extract_page("https://public.example/start")
+    assert seen==["public.example"]*3+["private.example"]

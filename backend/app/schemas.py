@@ -18,6 +18,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     conversation_id: int | None = None
     attachment_ids: list[int] = Field(default_factory=list, max_length=10)
+    use_memory: bool = True
     selected_agent: Literal["auto", "research", "coding", "rag", "task", "memory", "email", "data_analyst", "browser"] = "auto"
 
 class TaskCreate(BaseModel):

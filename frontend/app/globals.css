@@ -610,3 +610,56 @@ footer {
     overflow-wrap: anywhere;
   }
 }
+.analysis {
+  margin: 1em 0;
+  padding: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+.analysis figcaption {
+  font-weight: 600;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.plot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  margin: 9px 0;
+  overflow-wrap: anywhere;
+}
+.plot > div {
+  position: relative;
+  height: 16px;
+  background: var(--side);
+  border-radius: 4px;
+}
+.plot b,
+.plot i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.plot b {
+  background: var(--accent);
+  border-radius: 3px;
+}
+.plot i {
+  border-left: 1px solid var(--muted);
+}
+.plot strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.panel details {
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 12px;
+}

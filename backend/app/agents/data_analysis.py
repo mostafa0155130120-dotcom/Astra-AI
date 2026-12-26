@@ -259,7 +259,7 @@ def _top_n_column(headers: list[str], query: str) -> int | None:
     return max(matches, key=lambda item: ranking_clause.find(item[1]))[0] if matches else None
 
 
-def answer_table_question(filename: str, rows: list[list[str]], query: str) -> str:
+def answer_table_question(filename: str, rows: list[list[str]], query: str, tables=None) -> str:
     """Compute explicit single-column aggregates, optionally grouped by a named category."""
     if len(rows) < 2:
         return ""
@@ -275,12 +275,14 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
     operation_terms = {
         "sum": ("sum", "total", "كمية", "مجموع", "اجمالي", "إجمالي"),
         "average": ("average", "avg", "mean", "متوسط", "المتوسط"),
+        "median": ("median","الوسيط","وسيط"),
+        "iqr": ("iqr","interquartile range","المدى الربيعي"),
         "minimum": ("minimum", "min", "lowest", "smallest", "اقل", "أقل", "ادنى", "أدنى"),
         "maximum": ("maximum", "max", "highest", "largest", "اعلى", "أعلى", "اكبر", "أكبر"),
         "count": ("count", "how many", "عدد", "كام", "كم عدد"),
     }
     for candidate, terms in operation_terms.items():
-        if any(_normalize_query(term) in normalized_query for term in terms):
+        if any(re.search(r"(?<!\w)"+re.escape(_normalize_query(term))+r"(?!\w)", normalized_query) for term in terms):
             operation = candidate
             break
     if operation is None and _top_n_request(query) is not None:
@@ -288,6 +290,7 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
     if operation is None:
         return ""
     records = [row for row in rows[1:] if any(str(value).strip() for value in row)]
+    source_rows = {id(row): n for n,row in enumerate(rows[1:],2)}
     records, applied_filters = _apply_explicit_filters(headers, records, query)
     top_n = _top_n_request(query)
     if top_n is not None:
@@ -326,7 +329,7 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
     numeric_candidates = []
     for index, header in matched_columns:
         valid = [
-            (row_index, _number(str(row[index])), row)
+            (source_rows[id(row)], _number(str(row[index])), row)
             for row_index, row in enumerate(records, start=2)
             if index < len(row) and _number(str(row[index])) is not None
         ]
@@ -344,8 +347,18 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
     if not numeric_records:
         return f"Deterministic calculation for {filename}: '{headers[target_index]}' has no valid numeric values."
     values = [value for _, value, _ in numeric_records]
-    if operation == "sum":
-        result, label = sum(values), "sum"
+    def iqr(numbers):
+        if len(numbers)==1:
+            return 0.0
+        q1,_,q3 = statistics.quantiles(numbers,n=4,method="inclusive")
+        return q3-q1
+
+    if operation == "median":
+        result,label = statistics.median(values),"median"
+    elif operation == "iqr":
+        result,label = iqr(values),"IQR (inclusive linear interpolation)"
+    elif operation == "sum":
+        result, label = math.fsum(values), "sum"
     elif operation == "average":
         result, label = statistics.mean(values), "average"
     elif operation == "minimum":
@@ -359,7 +372,7 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
         *(["- Applied filters: " + "; ".join(applied_filters)] if applied_filters else []),
         f"- Column: {headers[target_index]}",
         f"- Operation: {label}",
-        f"- Result: {result:.8g}",
+        f"- Result: {result:.15g}",
         f"- Valid numeric values: {len(values)} of {len(records)} rows",
     ]
     group_terms = (" by ", " per ", " حسب ", " لكل ", "group by", "grouped by")
@@ -382,11 +395,16 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
                 number = _number(str(row[target_index]))
                 if number is not None:
                     groups.setdefault(key, []).append(number)
+            points=[]
             for key, group_values in sorted(
                 groups.items(), key=lambda item: tuple(part.casefold() for part in item[0])
             )[:30]:
                 if operation == "sum":
-                    grouped_result = sum(group_values)
+                    grouped_result = math.fsum(group_values)
+                elif operation == "median":
+                    grouped_result = statistics.median(group_values)
+                elif operation == "iqr":
+                    grouped_result = iqr(group_values)
                 elif operation == "average":
                     grouped_result = statistics.mean(group_values)
                 elif operation == "minimum":
@@ -395,11 +413,17 @@ def answer_table_question(filename: str, rows: list[list[str]], query: str) -> s
                     grouped_result = max(group_values)
                 else:
                     grouped_result = len(group_values)
-                output.append(f"  - {' / '.join(key)}: {grouped_result:.8g} (n={len(group_values)})")
+                points.append({"label":" / ".join(key)[:120],"value":grouped_result,"count":len(group_values)})
+                output.append(f"  - {' / '.join(key)}: {grouped_result:.15g} (n={len(group_values)})")
+            if len(groups)>30:
+                output.append("Only the first 30 groups are shown.")
+            if points and tables is not None and len(tables)<10:
+                tables.append({"dataset":filename,"column":headers[target_index][:120],"operation":operation,
+                               "points":points,"total_groups":len(groups)})
     return "\n".join(output)
 
 
-def build_csv_analysis_context(documents: list[tuple[str, list]], query: str = "") -> str:
+def build_csv_analysis_context(documents: list[tuple[str, list]], query: str = "", tables=None) -> str:
     """Profile uploaded CSV/XLSX data and add exact, deterministic requested calculations."""
     reports = []
     for filename, serialized_rows in documents:
@@ -429,7 +453,7 @@ def build_csv_analysis_context(documents: list[tuple[str, list]], query: str = "
             if len(sheet_rows)>5001:
                 reports.append(f"{report_name}: only the first 5000 rows are included.")
             reports.append(analyze_csv_rows(report_name, sheet_rows[:5001]))
-            question_result = answer_table_question(report_name, sheet_rows[:5001], query)
+            question_result = answer_table_question(report_name, sheet_rows[:5001], query, tables=tables)
             if question_result:
                 reports.append(question_result)
     return "\n\n".join(reports)

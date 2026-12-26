@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Analysis } from "./analysis";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
 import math from "remark-math";
@@ -79,6 +80,9 @@ export function Answer({
       >
         {m.content}
       </Markdown>
+      {r?.tables?.map((table, i) => (
+        <Analysis key={i} table={table} ar={ar} />
+      ))}
       {r?.workflow_status === "partial" && (
         <p role="status">
           {t("Some steps did not finish.", "بعض الخطوات ما اكتملتش.")}

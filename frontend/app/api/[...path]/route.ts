@@ -77,6 +77,8 @@ async function proxy(
       "Content-Type": res.headers.get("content-type") || "application/json",
       "Cache-Control": "no-store",
     });
+    if (res.headers.has("x-request-id"))
+      outHeaders.set("X-Request-ID", res.headers.get("x-request-id")!);
     if (res.headers.has("retry-after"))
       outHeaders.set("Retry-After", res.headers.get("retry-after")!);
     if (res.ok && tokenRoutes.has(path)) {

@@ -6,6 +6,7 @@ export type FileInfo = {
   page_numbers?: number[];
 };
 export type Result = {
+  tables?: import("./analysis").SummaryTable[];
   response: string;
   conversation_id: number;
   web_sources?: { url: string; title: string; status: string }[];
