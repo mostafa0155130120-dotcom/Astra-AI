@@ -58,3 +58,25 @@ async def test_document_explanation_prioritizes_substance_and_evidence(monkeypat
     assert "Omit author names, IDs" in prompt
     assert "Do not assume a model, dataset, comparison, result or number" in prompt
     assert "substantive details cannot yet be confirmed" in prompt
+
+
+
+def test_document_overview_samples_body_and_skips_front_matter():
+    from app.main import is_document_overview_request, select_document_overview_chunks
+
+    assert is_document_overview_request("اشرحلي الملف ده بالمصري")
+    assert is_document_overview_request("Explain the report")
+    assert not is_document_overview_request("ما معنى CNN؟")
+    chunks = [
+        {"page_number": 1, "content": "غلاف"},
+        {"page_number": 2, "content": "Table of contents\n" + "x" * 150},
+        *[{"page_number": i, "content": "Substantive body passage " + "x" * 150} for i in range(3, 19)],
+        {"page_number": 19, "content": "References\n" + "x" * 150},
+    ]
+    selected = select_document_overview_chunks(chunks)
+    pages = [item["page_number"] for item in selected]
+    assert len(selected) == 12
+    assert pages[0] == 3
+    assert pages[-1] == 18
+    assert 10 in pages or 11 in pages
+    assert 1 not in pages and 2 not in pages and 19 not in pages
