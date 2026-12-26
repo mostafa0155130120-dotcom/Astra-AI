@@ -173,8 +173,8 @@ def _verify_google_identity_token(id_token: str, jwks: dict, client_id: str, exp
     return claims
 
 
-async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
-    """Verify Google's OIDC identity and issue the existing Astra access token."""
+async def complete_google_login(code: str, state: str, db: AsyncSession) -> int:
+    """Verify Google's OIDC identity and return the verified user ID."""
     client_id, client_secret, redirect_uri = _oauth_config()
     try:
         state_claims = jwt.decode(state, settings.secret_key, algorithms=["HS256"])
@@ -214,7 +214,7 @@ async def complete_google_login(code: str, state: str, db: AsyncSession) -> str:
             user = await db.scalar(select(User).where(User.email == email))
             if user is None:
                 raise HTTPException(status_code=409, detail="Could not create the Astra account for this Google identity")
-    return create_access_token(str(user.id))
+    return user.id
 
 
 async def _get_gmail_access_token(connection: GmailConnection) -> str:
@@ -253,7 +253,10 @@ def gmail_search_query(user_message: str) -> str:
 
 def is_gmail_read_request(message: str) -> bool:
     lowered = " ".join((message or "").lower().split())
+    if any(x in lowered for x in ("don't", "do not", "never ", "لا تقرأ", "متقراش", "مش عايز", "اكتب ايميل", "draft an email", "write an email")):
+        return False
     phrases = (
+        "اخر ميل", "آخر ميل", "شوفلي الميل", "شوفلي اخر ايميل", "my latest email", "show unread emails", "show sent emails",
         "check my email", "check my emails", "check my mail", "check inbox", "check my inbox", "check today's emails", "read my email", "read today's emails",
         "read my emails", "search my gmail", "search my inbox", "look at my email",
         "اتشيك على الميل", "اتشيك للميل", "شيك على الميل", "شيكلي على الميل",

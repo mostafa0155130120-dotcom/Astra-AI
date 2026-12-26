@@ -146,3 +146,9 @@ class LoginTicket(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RevokedSession(Base):
+    __tablename__ = "revoked_sessions"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

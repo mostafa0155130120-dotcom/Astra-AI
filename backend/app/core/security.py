@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 import jwt
 from pwdlib import PasswordHash
@@ -17,7 +18,7 @@ def verify_password(password: str, password_hash: str) -> bool:
 def create_access_token(subject: str, expires_minutes: int | None = None) -> str:
     now = datetime.now(timezone.utc)
     lifetime = expires_minutes if expires_minutes is not None else settings.access_token_expire_minutes
-    payload = {"sub": subject, "iat": now, "exp": now + timedelta(minutes=lifetime), "iss": "astra-ai", "typ": "access"}
+    payload = {"jti":secrets.token_urlsafe(16), "sub": subject, "iat": now, "exp": now + timedelta(minutes=lifetime), "iss": "astra-ai", "typ": "access"}
     return jwt.encode(payload, settings.secret_key, algorithm="HS256")
 
 def decode_access_token(token: str) -> str:

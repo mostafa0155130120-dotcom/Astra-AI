@@ -1,274 +1,900 @@
 "use client";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Sparkles,
+  Plus,
+  ArrowUp,
+  X,
+  Search,
+  Sun,
+  Moon,
+  Menu,
+  PanelLeft,
+  Pencil,
+  Trash2,
+  Settings,
+  Square,
+  FileText,
+  LogOut,
+  Languages,
+  Paperclip,
+  RefreshCw,
+  Mail,
+  Download,
+} from "lucide-react";
+import {
+  api,
+  errorText,
+  download,
+  Chat,
+  User,
+  Result,
+  Message,
+  ApiError,
+  FileInfo,
+} from "./client";
+import { Answer } from "./answer";
+import { Auth } from "./auth";
 
-type Message = { role: "user" | "assistant"; content: string; attachments?: string[] };
-type ConversationItem = { id: number; title: string; created_at?: string };
-type UserDocument = { id: number; filename: string; file_type: string; chunk_count: number };
-async function readApiResponse<T = any>(res: Response): Promise<T> {
-  const raw = await res.text();
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    const preview = raw.trim().slice(0, 240);
-    throw new Error(
-      `API returned a non-JSON response (HTTP ${res.status}): ${preview || "empty response"}`
-    );
-  }
-}
-
-async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 10000): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(input, { ...init, signal: controller.signal });
-  } finally {
-    window.clearTimeout(timeout);
-  }
-}
+type Run = {
+  status: string;
+  conversation_id: number;
+  partial: string;
+  result?: Result;
+};
+type Pending = {
+  key: string;
+  message: string;
+  conversation_id?: number;
+  attachment_ids: number[];
+  files: string[];
+};
+type MailStatus = {
+  connected: boolean;
+  email?: string;
+  needs_reconnect?: boolean;
+};
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+let exchange: Promise<unknown> | undefined;
 
 export default function Home() {
-  const [token,setToken] = useState("");
-  const [isGuest,setIsGuest] = useState(false);
-  const [authReady,setAuthReady] = useState(false);
-  const [authMode,setAuthMode] = useState<"login"|"register">("login");
-  const [authEmail,setAuthEmail] = useState("");
-  const [authPassword,setAuthPassword] = useState("");
-  const [authBusy,setAuthBusy] = useState(false);
-  const [authError,setAuthError] = useState("");
-  const [messages,setMessages] = useState<Message[]>([]);
-  const [input,setInput] = useState("");
-  const [busy,setBusy] = useState(false);
-  const [error,setError] = useState("");
-  const [conversationId,setConversationId] = useState<number|undefined>();
-  const [conversations,setConversations] = useState<ConversationItem[]>([]);
-  const [theme,setTheme] = useState<"light"|"dark">("light");
-  const [documents,setDocuments] = useState<UserDocument[]>([]);
-  const [uploading,setUploading] = useState(false);
-  const [selectedFiles,setSelectedFiles] = useState<File[]>([]);
-  const [pendingAttachmentIds,setPendingAttachmentIds] = useState<number[]>([]);
-  const [sidebarOpen,setSidebarOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  async function refreshWorkspace(accessToken: string) {
-    const headers = { Authorization: "Bearer " + accessToken };
-    const [docsRes, chatsRes] = await Promise.allSettled([
-      fetchWithTimeout("/api/documents", { headers }, 8000),
-      fetchWithTimeout("/api/conversations", { headers }, 8000),
-    ]);
-    if (docsRes.status === "fulfilled" && docsRes.value.ok) {
-      try { setDocuments(await readApiResponse(docsRes.value)); } catch { setDocuments([]); }
-    }
-    if (chatsRes.status === "fulfilled" && chatsRes.value.ok) {
-      try { setConversations(await readApiResponse(chatsRes.value)); } catch { setConversations([]); }
-    }
+  const [ar, setAr] = useState(false),
+    [dark, setDark] = useState(false),
+    [ready, setReady] = useState(false);
+  const [user, setUser] = useState<User>(),
+    [upgrade, setUpgrade] = useState(false),
+    [err, setErr] = useState("");
+  const t = (en: string, arabic: string) => (ar ? arabic : en);
+  async function me() {
+    setUser(await api<User>("auth/me"));
+    setUpgrade(false);
   }
-
   useEffect(() => {
+    const saved = localStorage.getItem("locale");
+    setAr(saved ? saved === "ar" : navigator.language.startsWith("ar"));
+    setDark(
+      localStorage.getItem("theme")
+        ? localStorage.getItem("theme") === "dark"
+        : matchMedia("(prefers-color-scheme:dark)").matches,
+    );
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const ticket = fragment.get("astra_ticket"),
+      state = fragment.get("astra_state");
+    if (ticket || fragment.has("astra_token")) {
+      history.replaceState({}, "", location.pathname);
+      exchange =
+        ticket && state
+          ? api("auth/exchange", "POST", { ticket, state })
+          : Promise.reject(new Error("Invalid sign-in link"));
+    }
+    if (location.search.includes("auth_error")) {
+      setErr("Google sign-in cancelled");
+      history.replaceState({}, "", location.pathname);
+    }
     let active = true;
-    async function restoreSession() {
+    (async () => {
       try {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get("auth_error") === "google_cancelled") {
-          setAuthError("Google sign-in was cancelled. You can try again whenever you're ready.");
-          params.delete("auth_error");
-          const query = params.toString();
-          window.history.replaceState({}, document.title, window.location.pathname + (query ? "?" + query : ""));
-        }
-        const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-        const callbackToken = fragment.get("astra_token");
-        if (callbackToken) {
-          const callbackState = fragment.get("astra_state");
-          const expectedState = sessionStorage.getItem("astra_oauth_state");
-          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-          sessionStorage.removeItem("astra_oauth_state");
-          if (!callbackState || !expectedState || callbackState !== expectedState) {
-            setAuthError("Google sign-in could not be verified in this browser. Please try again.");
-          } else {
-            sessionStorage.setItem("astra_access_token", callbackToken);
-          }
-        }
-
-        let savedToken = callbackToken || sessionStorage.getItem("astra_access_token");
-        if (savedToken && active) {
-          try {
-            const check = await fetchWithTimeout("/api/auth/me", {
-              headers: { Authorization: "Bearer " + savedToken },
-            }, 8000);
-            if (!check.ok) throw new Error("Saved session expired");
-            sessionStorage.setItem("astra_access_token", savedToken);
-            setIsGuest(Boolean(sessionStorage.getItem("astra_guest_token")));
-            setToken(savedToken);
-            await refreshWorkspace(savedToken);
-            return;
-          } catch {
-            sessionStorage.removeItem("astra_access_token");
-            sessionStorage.removeItem("astra_guest_token");
-            savedToken = "";
-          }
-        }
-
-        if (!active) return;
-        // First-time visitors get an isolated guest workspace automatically.
-        // Account sign-in remains optional; a failed bootstrap falls back to the sign-in screen.
-        const guestResponse = await fetchWithTimeout("/api/auth/guest", { method: "POST" }, 12000);
-        const guestData = await readApiResponse(guestResponse);
-        if (!guestResponse.ok || !guestData.access_token) {
-          throw new Error(guestData.detail || "Could not start a guest workspace");
-        }
-        if (!active) return;
-        sessionStorage.setItem("astra_guest_token", guestData.access_token);
-        sessionStorage.setItem("astra_access_token", guestData.access_token);
-        setIsGuest(true);
-        setToken(guestData.access_token);
-        await refreshWorkspace(guestData.access_token);
-      } catch (err) {
-        if (active) setAuthError(err instanceof Error ? err.message : "Could not prepare your workspace");
+        await exchange;
+        if (active) await me();
+      } catch (e) {
+        if (
+          active &&
+          (!(e instanceof ApiError) || e.status !== 401 || exchange)
+        )
+          setErr(errorText(e));
       } finally {
-        if (active) setAuthReady(true);
+        if (active) setReady(true);
       }
-    }
-    restoreSession();
-    return () => { active = false; };
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
+  useEffect(() => {
+    document.documentElement.lang = ar ? "ar" : "en";
+    document.documentElement.dir = ar ? "rtl" : "ltr";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [dark, ar]);
+  const controls = (
+    <>
+      <button
+        title={t("Language", "اللغة")}
+        onClick={() => {
+          setAr(!ar);
+          localStorage.setItem("locale", ar ? "en" : "ar");
+        }}
+      >
+        <Languages />
+        {ar ? "EN" : "عربي"}
+      </button>
+      <button
+        aria-label={t("Toggle theme", "الوضع الليلي")}
+        onClick={() => {
+          setDark(!dark);
+          localStorage.setItem("theme", dark ? "light" : "dark");
+        }}
+      >
+        {dark ? <Sun /> : <Moon />}
+      </button>
+    </>
+  );
+  if (!ready)
+    return (
+      <div className="entry">
+        <Sparkles />
+      </div>
+    );
+  if (!user || upgrade)
+    return (
+      <main>
+        <div className="switches">{controls}</div>
+        {err && <div role="alert">{err}</div>}
+        <Auth
+          ar={ar}
+          ready={me}
+          upgrade={upgrade}
+          back={() => setUpgrade(false)}
+        />
+      </main>
+    );
+  return (
+    <Workspace
+      key={user.id + String(user.guest)}
+      ar={ar}
+      user={user}
+      controls={controls}
+      upgrade={() => setUpgrade(true)}
+      signout={() => setUser(undefined)}
+    />
+  );
+}
 
-  async function submitAuth(e: FormEvent) {
-    e.preventDefault();
-    if (!authEmail.trim() || !authPassword || authBusy) return;
-    setAuthBusy(true); setAuthError("");
-    try {
-      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
-      const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: authEmail.trim(), password: authPassword }) });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Authentication failed");
-      sessionStorage.setItem("astra_access_token", data.access_token);
-      sessionStorage.removeItem("astra_guest_token");
-      setIsGuest(false);
-      setToken(data.access_token);
-      await refreshWorkspace(data.access_token);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Could not sign in");
-    } finally { setAuthBusy(false); }
+function Workspace({
+  ar,
+  user,
+  controls,
+  upgrade,
+  signout,
+}: {
+  ar: boolean;
+  user: User;
+  controls: React.ReactNode;
+  upgrade: () => void;
+  signout: () => void;
+}) {
+  const t = (en: string, arabic: string) => (ar ? arabic : en);
+  const [chats, setChats] = useState<Chat[]>([]),
+    [docs, setDocs] = useState<FileInfo[]>([]),
+    [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false),
+    [collapsed, setCollapsed] = useState(false),
+    [settings, setSettings] = useState(false);
+  const [mail, setMail] = useState<MailStatus>(),
+    [text, setText] = useState(""),
+    [files, setFiles] = useState<File[]>([]);
+  const [attached, setAttached] = useState<FileInfo[]>([]),
+    [messages, setMessages] = useState<Message[]>([]),
+    [id, setId] = useState<number>();
+  const [busy, setBusy] = useState(false),
+    [partial, setPartial] = useState(""),
+    [stage, setStage] = useState(""),
+    [error, setError] = useState("");
+  const [preview, setPreview] = useState<{ title: string; text: string }>(),
+    [retry, setRetry] = useState<Pending>();
+  const key = useRef(""),
+    picker = useRef<HTMLInputElement>(null),
+    area = useRef<HTMLTextAreaElement>(null),
+    scroll = useRef<HTMLDivElement>(null);
+  const pendingKey = "pending:" + user.id,
+    drafts = "draft:" + user.id + ":";
+  const alive = useRef(true),
+    pin = useRef(true);
+  function warn(e: unknown) {
+    setError(errorText(e));
   }
-
-  async function signInWithGoogle() {
-    if (authBusy) return;
-    setAuthBusy(true); setAuthError("");
-    try {
-      const res = await fetch("/api/auth/google");
-      const data = await readApiResponse(res);
-      if (!res.ok || !data.authorization_url) throw new Error(data.detail || "Google sign-in is not configured yet");
-      const state = new URL(data.authorization_url).searchParams.get("state");
-      if (!state) throw new Error("Google returned an invalid sign-in request");
-      sessionStorage.setItem("astra_oauth_state", state);
-      window.location.assign(data.authorization_url);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Could not start Google sign-in");
-      setAuthBusy(false);
+  function refresh() {
+    api<FileInfo[]>("documents").then(setDocs).catch(warn);
+    api<Chat[]>("conversations?q=" + encodeURIComponent(query))
+      .then(setChats)
+      .catch(warn);
+  }
+  useEffect(() => {
+    const c = new AbortController();
+    const timer = setTimeout(
+      () =>
+        api<Chat[]>(
+          "conversations?q=" + encodeURIComponent(query),
+          "GET",
+          undefined,
+          c.signal,
+        )
+          .then(setChats)
+          .catch((e) => {
+            if (!c.signal.aborted) warn(e);
+          }),
+      240,
+    );
+    return () => {
+      clearTimeout(timer);
+      c.abort();
+    };
+  }, [query]);
+  useEffect(() => {
+    alive.current = true;
+    refresh();
+    const pending = sessionStorage.getItem(pendingKey);
+    if (pending) {
+      const req: Pending = JSON.parse(pending);
+      setMessages([{ role: "user", content: req.message, files: req.files }]);
+      setBusy(true);
+      key.current = req.key;
+      watch(req);
+    } else setText(sessionStorage.getItem(drafts + "new") || "");
+    return () => {
+      alive.current = false;
+      key.current = "";
+    };
+  }, []);
+  useEffect(() => {
+    if (pin.current && scroll.current)
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [messages, partial, stage]);
+  useEffect(() => {
+    if (area.current) {
+      area.current.style.height = "auto";
+      area.current.style.height =
+        Math.min(180, area.current.scrollHeight) + "px";
     }
+  }, [text]);
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreview(undefined);
+        setOpen(false);
+        setSettings(false);
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, []);
+  function draft(s: string) {
+    setText(s);
+    sessionStorage.setItem(drafts + (id ?? "new"), s);
   }
-
-  async function continueAsGuest() {
-    if (authBusy) return;
-    setAuthBusy(true); setAuthError("");
-    try {
-      const res = await fetch("/api/auth/guest", { method: "POST" });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Could not start a guest session");
-      sessionStorage.setItem("astra_guest_token", data.access_token);
-      sessionStorage.setItem("astra_access_token", data.access_token);
-      setIsGuest(true);
-      setToken(data.access_token);
-      await refreshWorkspace(data.access_token);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Could not start a guest session");
-    } finally { setAuthBusy(false); }
-  }
-
-  function signOut() {
-    sessionStorage.removeItem("astra_access_token");
-    sessionStorage.removeItem("astra_guest_token");
-    setToken(""); setIsGuest(false); setMessages([]); setConversationId(undefined);
-    setConversations([]); setDocuments([]); setPendingAttachmentIds([]);
-    setSelectedFiles([]); setInput(""); setError("");
-  }
-
-  async function openConversation(id: number) {
-    if (!token || busy) return;
-    setBusy(true);
+  function reset() {
     setError("");
+    setRetry(undefined);
+    setFiles([]);
+    setAttached([]);
+    setPartial("");
+    setPreview(undefined);
+    setOpen(false);
+    pin.current = true;
+  }
+  async function select(chat?: number) {
+    if (busy) return;
+    reset();
+    setBusy(true);
     try {
-      const res = await fetch("/api/conversations/" + id + "/messages", {
-        headers: { Authorization: "Bearer " + token },
-      });
-      const data = await readApiResponse(res);
-      if (!res.ok) throw new Error(data.detail || "Could not load this conversation");
-      setConversationId(id);
-      setPendingAttachmentIds([]); setSelectedFiles([]);
-      setMessages(Array.isArray(data) ? data.map((item: any) => ({ role: item.role, content: item.content, attachments: (item.attachment_ids || []).map((id: number) => documents.find(doc => doc.id === id)?.filename || ("File #" + id)) })) : []);
-      setSidebarOpen(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load this conversation");
+      const rows = chat
+        ? await api<Message[]>("conversations/" + chat + "/messages")
+        : [];
+      setId(chat);
+      setMessages(rows);
+      setText(sessionStorage.getItem(drafts + (chat ?? "new")) || "");
+    } catch (e) {
+      warn(e);
     } finally {
       setBusy(false);
     }
   }
-
-  async function removeDocument(id: number) {
-    const res = await fetch("/api/documents/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});
-    if (res.ok) setDocuments(items=>items.filter(item=>item.id!==id));
+  function finish(req: Pending, r: Result) {
+    if (req.key !== key.current || !alive.current) return;
+    key.current = "";
+    sessionStorage.removeItem(pendingKey);
+    setBusy(false);
+    setPartial("");
+    setStage("");
+    setId(r.conversation_id);
+    setRetry(undefined);
+    setMessages((m) => [
+      ...m,
+      { role: "assistant", content: r.response, result: r },
+    ]);
+    refresh();
   }
-
-  async function send(e: FormEvent) {
-    e.preventDefault(); if((!input.trim() && selectedFiles.length===0) || busy) return;
-    const message=input.trim() || "Please review the attached file(s) and help me with them."; const filesToSend=[...selectedFiles];
-    setInput(""); setSelectedFiles([]); setMessages(m=>[...m,{role:"user",content:message,attachments:filesToSend.map(file=>file.name)}]); setBusy(true); setUploading(filesToSend.length>0); setError("");
-    let uploadedCount=0;
-    try {
-      const attachmentIds:number[]=[...pendingAttachmentIds];
-      for (const file of filesToSend) { const form=new FormData(); form.append("file",file); const uploadRes=await fetch("/api/documents",{method:"POST",headers:{Authorization:"Bearer "+token},body:form}); const uploaded=await readApiResponse(uploadRes); if(!uploadRes.ok) throw new Error(uploaded.detail || ("Could not upload "+file.name)); attachmentIds.push(uploaded.id); uploadedCount+=1; setPendingAttachmentIds([...attachmentIds]); setDocuments(items=>[{id:uploaded.id,filename:uploaded.filename,file_type:uploaded.file_type,chunk_count:uploaded.chunk_count},...items]); }
-      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({message,conversation_id:conversationId,attachment_ids:attachmentIds})});
-      const data=await readApiResponse(res); if(!res.ok) throw new Error(data.detail || "Request failed");
-      setPendingAttachmentIds([]); setConversationId(data.conversation_id); setMessages(m=>[...m,{role:"assistant",content:data.response}]);
+  function fail(req: Pending, e: unknown, uncertain = false) {
+    if (req.key !== key.current) return;
+    key.current = "";
+    setBusy(false);
+    setStage("");
+    setPartial("");
+    warn(e);
+    sessionStorage.removeItem(pendingKey);
+    setRetry(uncertain ? req : { ...req, key: crypto.randomUUID() });
+  }
+  async function watch(req: Pending) {
+    let misses = 0;
+    while (key.current === req.key && alive.current) {
+      await delay(850);
+      if (key.current !== req.key) return;
       try {
-        const chatsRes = await fetch("/api/conversations", { headers: { Authorization: "Bearer " + token } });
-        if (chatsRes.ok) setConversations(await readApiResponse(chatsRes));
-      } catch {
-        // A sidebar refresh must not turn a successful chat response into a failed send.
+        const s = await api<Run>("runs/" + req.key);
+        if (key.current !== req.key) return;
+        misses = 0;
+        setId(s.conversation_id);
+        if (s.result) {
+          finish(req, s.result);
+          return;
+        }
+        if (s.status !== "running") {
+          fail(
+            { ...req, conversation_id: s.conversation_id },
+            new Error(s.status),
+          );
+          return;
+        }
+        setPartial(s.partial);
+      } catch (e) {
+        if (++misses > 12) {
+          fail(req, e, true);
+          return;
+        }
       }
-    } catch(err) { setMessages(items=>items.length && items[items.length-1].role==="user" ? items.slice(0,-1) : items); setInput(message); setSelectedFiles(filesToSend.slice(uploadedCount)); setError(err instanceof Error ? err.message : "Something went wrong"); }
-    finally { setBusy(false); setUploading(false); }
+    }
   }
-
-  if (!authReady) return <main className="auth-screen"><div className="auth-card"><div className="auth-brand">✦ ASTRA<span>.AI</span></div><div className="auth-spinner"></div><p>Preparing your workspace…</p></div></main>;
-  if (!token) return <main className="auth-screen"><div className="auth-card"><div className="auth-brand">✦ ASTRA<span>.AI</span></div><div className="auth-kicker">YOUR AI WORKSPACE</div><h1>{authMode === "login" ? "Welcome back" : "Create your account"}</h1><p className="auth-description">Sign in to continue your conversations, files, and personal workspace.</p><button className="google-auth-button" type="button" onClick={signInWithGoogle} disabled={authBusy}><span className="google-g">G</span>Continue with Google</button><div className="auth-divider"><span>or continue with email</span></div><form className="auth-form" onSubmit={submitAuth}><label>Email address<input type="email" autoComplete="email" required value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="you@example.com"/></label><label>Password<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={authMode === "register" ? 10 : 1} required value={authPassword} onChange={e=>setAuthPassword(e.target.value)} placeholder={authMode === "register" ? "At least 10 characters" : "Your password"}/></label><button className="auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"}</button></form>{authError&&<p className="auth-error" role="alert">{authError}</p>}<p className="auth-switch">{authMode === "login" ? "New to Astra?" : "Already have an account?"} <button type="button" onClick={()=>{setAuthMode(mode=>mode==="login"?"register":"login");setAuthError("");}}>{authMode === "login" ? "Create an account" : "Sign in"}</button></p><button className="guest-auth-button" type="button" onClick={continueAsGuest} disabled={authBusy}>Continue as guest</button><p className="auth-terms">Your files and conversations stay in your own workspace.</p></div></main>;
-
-  return <main className="astra-workspace" data-theme={theme}>
-    <aside className={"workspace-sidebar"+(sidebarOpen?" is-open":"")}>
-      <div className="sidebar-brand"><span className="brand-symbol">✦</span><span>ASTRA<span className="brand-accent">.AI</span></span></div>
-      <button className="new-chat-button" type="button" onClick={()=>{setMessages([]);setConversationId(undefined);setPendingAttachmentIds([]);setSelectedFiles([]);setError("");setSidebarOpen(false);}}>＋ <span>New chat</span></button>
-
-      <div className="sidebar-section chat-history-section">
-        <div className="section-heading"><span>RECENT CHATS</span><span className="section-count">{conversations.length}</span></div>
-        {conversations.length===0?<p className="sidebar-empty">Your conversations will appear here.</p>:<ul className="sidebar-list">{conversations.slice(0,12).map(chat=><li key={chat.id}><button type="button" className={"chat-history-item"+(conversationId===chat.id?" is-active":"")} onClick={()=>openConversation(chat.id)} disabled={busy}><span className="list-icon">◷</span><span className="list-text" title={chat.title}>{chat.title}</span></button></li>)}</ul>}
-      </div>
-      <div className="sidebar-section">
-        <div className="section-heading"><span>YOUR FILES</span><span className="section-count">{documents.length}</span></div>
-        {documents.length===0?<p className="sidebar-empty">PDF, DOCX, TXT and CSV files</p>:<ul className="sidebar-list file-items">{documents.map(doc=><li key={doc.id}><span className="list-icon">▤</span><span className="list-text" title={doc.filename}>{doc.filename}</span><button type="button" className="icon-action" onClick={()=>removeDocument(doc.id)} aria-label={"Delete "+doc.filename}>×</button></li>)}</ul>}
-      </div>
-      <div className="sidebar-footer"><span className="online-indicator"></span><span>{token?"Workspace ready":"Connecting to Astra…"}</span><span className="guest-label">{isGuest ? "GUEST" : "ACCOUNT"}</span></div>
-    </aside>
-    {sidebarOpen&&<button type="button" className="sidebar-backdrop" aria-label="Close sidebar" onClick={()=>setSidebarOpen(false)}/>}
-    <section className="workspace-main">
-      <header className="workspace-topbar"><div className="topbar-left"><button type="button" className="mobile-menu-button" onClick={()=>setSidebarOpen(v=>!v)} aria-label="Toggle workspace sidebar">☰</button><div><div className="topbar-title">Astra Assistant</div><div className="topbar-subtitle">Your personal AI workspace</div></div></div><div className="topbar-actions"><button type="button" className="signout-button" onClick={signOut}>Sign out</button><button type="button" className="theme-toggle" onClick={()=>setTheme(t=>t==="light"?"dark":"light")} aria-label={theme==="light"?"Switch to dark mode":"Switch to light mode"} title={theme==="light"?"Dark mode":"Light mode"}>{theme==="light"?"☾":"☀"}</button><div className="topbar-status"><span className="online-indicator"></span>{token?"Online":"Connecting…"}</div></div></header>
-      <section className="conversation-scroll"><div className="conversation-inner">
-        {messages.length===0?<div className="welcome-screen"><div className="welcome-mark">✦</div><div className="welcome-eyebrow">ONE ASSISTANT. MANY CAPABILITIES.</div><h1>What can I help you with?</h1><p className="welcome-description">Ask anything, work with your documents, explore ideas, or organize your day. Astra will take care of the right approach.</p><div className="starter-grid">
-          <button type="button" onClick={()=>setInput("ابحث عن أحدث أخبار الذكاء الاصطناعي مع المصادر.")}><span className="starter-icon">⌕</span><span><strong>Research a topic</strong><small>Find information and sources</small></span><span className="starter-arrow">↗</span></button>
-          <button type="button" onClick={()=>setInput("ساعدني في كتابة كود Python نظيف مع شرح الخطوات.")}><span className="starter-icon">⌘</span><span><strong>Write or debug code</strong><small>Build and solve technical problems</small></span><span className="starter-arrow">↗</span></button>
-          <button type="button" onClick={()=>setInput("لخص المستندات المرفوعة واذكر أهم النقاط.")}><span className="starter-icon">▤</span><span><strong>Work with documents</strong><small>Ask questions about your files</small></span><span className="starter-arrow">↗</span></button>
-          <button type="button" onClick={()=>setInput("ساعدني أنظم مهامي وأحدد الأولويات.")}><span className="starter-icon">✓</span><span><strong>Organize your work</strong><small>Plan tasks and next steps</small></span><span className="starter-arrow">↗</span></button>
-        </div></div>:<div className="conversation-messages">{messages.map((m,i)=><article key={i} dir="auto" className={"conversation-message "+m.role}>{m.role==="assistant"&&<div className="assistant-avatar">✦</div>}<div className="message-bubble">{m.content}{m.attachments?.length ? <div className="message-attachments">{m.attachments.map((name,index)=><span key={index}>▤ {name}</span>)}</div> : null}</div></article>)}{busy&&<div className="conversation-message assistant"><div className="assistant-avatar">✦</div><div className="message-bubble typing-message"><i></i><i></i><i></i></div></div>}</div>}
-      </div></section>
-      <div className="composer-area">{error&&<div className="workspace-error" role="alert" dir="auto">{error}</div>}<form className="workspace-composer" onSubmit={send}><button className="composer-attach" type="button" title="Attach files" aria-label="Attach files" onClick={()=>fileInputRef.current?.click()} disabled={!token||busy||uploading}>＋</button><input ref={fileInputRef} className="composer-file-input" type="file" multiple accept=".pdf,.docx,.txt,.csv,.xlsx,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e=>{const picked=Array.from(e.currentTarget.files||[]);if(picked.length){setSelectedFiles(items=>[...items,...picked].slice(0,10));setError(picked.length+selectedFiles.length>10?"You can attach up to 10 files per message.": "");}e.currentTarget.value="";}} disabled={!token||busy||uploading}/><input dir="auto" value={input} onChange={e=>setInput(e.target.value)} placeholder="Message Astra…" aria-label="Message Astra" disabled={!token||busy}/><button type="submit" disabled={busy||(!input.trim()&&selectedFiles.length===0)||!token} aria-label="Send message">{busy||uploading?"…":"↑"}</button></form>{selectedFiles.length>0&&<div className="composer-file-list">{selectedFiles.map((file,index)=><span key={`${file.name}-${index}`}>▤ {file.name}<button type="button" onClick={()=>setSelectedFiles(items=>items.filter((_,i)=>i!==index))} aria-label={`Remove ${file.name}`}>×</button></span>)}</div>}<div className="composer-caption">Astra can make mistakes. Check important information.</div></div>
-    </section>
-  </main>;
+  async function send(req: Pending) {
+    key.current = req.key;
+    setBusy(true);
+    setError("");
+    setRetry(undefined);
+    setStage(t("Working…", "بجهز الرد…"));
+    pin.current = true;
+    sessionStorage.setItem(pendingKey, JSON.stringify(req));
+    watch(req);
+    try {
+      const r = await api<Result>("chat", "POST", {
+        message: req.message,
+        attachment_ids: req.attachment_ids,
+        conversation_id: req.conversation_id,
+        client_message_id: req.key,
+      });
+      finish(req, r);
+    } catch (e) {
+      if (key.current !== req.key) return;
+      try {
+        const s = await api<Run>("runs/" + req.key);
+        if (s.result) {
+          finish(req, s.result);
+          return;
+        }
+        if (s.status === "running") return;
+        setId(s.conversation_id);
+        fail({ ...req, conversation_id: s.conversation_id }, e);
+      } catch {
+        fail(req, e, true);
+      }
+    }
+  }
+  async function submit() {
+    if (busy || (!text.trim() && !files.length && !attached.length)) return;
+    setError("");
+    setBusy(true);
+    const uploaded = [...attached];
+    try {
+      for (const f of files) {
+        setStage(t("Uploading ", "جاري رفع ") + f.name);
+        const fd = new FormData();
+        fd.append("file", f);
+        const doc = await api<FileInfo>("documents", "POST", fd);
+        uploaded.push(doc);
+        setAttached([...uploaded]);
+        setFiles((items) => items.slice(1));
+      }
+      const message =
+        text.trim() || t("Explain the attached file", "اشرحلي الملف ده");
+      const req = {
+        key: crypto.randomUUID(),
+        message,
+        conversation_id: id,
+        attachment_ids: uploaded.map((f) => f.id),
+        files: uploaded.map((f) => f.filename),
+      };
+      setMessages((m) => [
+        ...m,
+        { role: "user", content: message, files: req.files },
+      ]);
+      draft("");
+      setAttached([]);
+      await send(req);
+    } catch (e) {
+      warn(e);
+      setBusy(false);
+      setStage("");
+    }
+  }
+  function addFiles(list: FileList | null) {
+    if (!list || busy) return;
+    const picked = Array.from(list);
+    if (
+      picked.length + files.length + attached.length > 10 ||
+      picked.some(
+        (f) =>
+          !f.size ||
+          f.size > 10485760 ||
+          !/[.](pdf|docx|txt|xlsx|csv|md|png|jpe?g)$/i.test(f.name),
+      )
+    ) {
+      setError(
+        t(
+          "Choose up to 10 supported files, up to 10 MB each.",
+          "اختار لحد ١٠ ملفات مدعومة، بحد أقصى ١٠ ميجا للملف.",
+        ),
+      );
+      return;
+    }
+    setFiles((prev) => [...prev, ...picked]);
+    setError("");
+  }
+  function edit(title: string, content: string) {
+    setPreview({ title, text: content });
+  }
+  async function manage(chat: Chat, del: boolean) {
+    const title = del
+      ? ""
+      : prompt(t("Rename chat", "اسم المحادثة"), chat.title)?.trim();
+    if (
+      del ? !confirm(t("Delete this conversation?", "مسح المحادثة؟")) : !title
+    )
+      return;
+    await api(
+      "conversations/" +
+        chat.id +
+        (del ? "" : "?title=" + encodeURIComponent(title!)),
+      del ? "DELETE" : "PATCH",
+    );
+    if (del && chat.id === id) await select();
+    refresh();
+  }
+  async function mailStatus() {
+    setMail(await api<MailStatus>("integrations/gmail/status"));
+  }
+  return (
+    <main
+      className={
+        "shell" + (open ? " opened" : "") + (collapsed ? " collapsed" : "")
+      }
+    >
+      {open && (
+        <button
+          className="scrim"
+          aria-label="Close"
+          onClick={() => setOpen(false)}
+        />
+      )}
+      <aside>
+        <div className="brand">
+          <Sparkles /> Astra
+          <button className="mobile" onClick={() => setOpen(false)}>
+            <X />
+          </button>
+        </div>
+        <button className="primary" disabled={busy} onClick={() => select()}>
+          <Plus />
+          {t("New chat", "محادثة جديدة")}
+        </button>
+        <label className="search">
+          <Search />
+          <input
+            aria-label={t("Search", "بحث")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Search chats", "بحث في المحادثات")}
+          />
+        </label>
+        <small>{t("Conversations", "المحادثات")}</small>
+        <nav>
+          {chats.map((c) => (
+            <div key={c.id} className={id === c.id ? "current" : ""}>
+              <button disabled={busy} dir="auto" onClick={() => select(c.id)}>
+                {c.title}
+              </button>
+              <button
+                disabled={busy}
+                aria-label={t("Rename", "تعديل")}
+                onClick={() => manage(c, false).catch(warn)}
+              >
+                <Pencil />
+              </button>
+              <button
+                disabled={busy}
+                aria-label={t("Delete", "حذف")}
+                onClick={() => manage(c, true).catch(warn)}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+        </nav>
+        <button
+          className="profile"
+          disabled={busy}
+          onClick={() => {
+            setSettings(true);
+            setOpen(false);
+            mailStatus().catch(warn);
+          }}
+        >
+          <Settings />
+          <span>
+            {user.guest ? t("Guest workspace", "مساحة الضيف") : user.email}
+          </span>
+        </button>
+      </aside>
+      <section className="main">
+        <header>
+          <button
+            className="mobile"
+            aria-label="Menu"
+            onClick={() => setOpen(true)}
+          >
+            <Menu />
+          </button>
+          <button
+            className="desktop"
+            aria-label="Toggle sidebar"
+            onClick={() => setCollapsed(!collapsed)}
+          >
+            <PanelLeft />
+          </button>
+          <strong dir="auto">
+            {chats.find((c) => c.id === id)?.title || "Astra"}
+          </strong>
+          {controls}
+        </header>
+        <div
+          className="scroll"
+          ref={scroll}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pin.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+          }}
+        >
+          <section className="thread">
+            {messages.length === 0 ? (
+              <div className="intro">
+                <Sparkles size={38} />
+                <h1>{t("What can I help you with?", "أقدر أساعدك في إيه؟")}</h1>
+                <div className="chips">
+                  {[
+                    [t("Explain a file", "اشرح ملف"), ""],
+                    [
+                      t("Research", "ابحث"),
+                      t(
+                        "Search for recent sources on ",
+                        "ابحث عن أحدث المصادر عن ",
+                      ),
+                    ],
+                    [
+                      t("Debug code", "راجع كود"),
+                      t("Help me debug this code:\n", "راجع الكود ده معايا\n"),
+                    ],
+                  ].map(([label, prompt]) => (
+                    <button
+                      key={label}
+                      disabled={busy}
+                      onClick={() => {
+                        if (!prompt) picker.current?.click();
+                        else {
+                          draft(prompt);
+                          area.current?.focus();
+                        }
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((m, i) => (
+                <article key={i} className={m.role} dir="auto">
+                  {m.role === "user" ? (
+                    <>
+                      <div>{m.content}</div>
+                      {(
+                        m.files ||
+                        m.attachment_ids?.map(
+                          (n) =>
+                            docs.find((f) => f.id === n)?.filename || "#" + n,
+                        )
+                      )?.map((name, j) => (
+                        <small key={j}>
+                          <FileText />
+                          {name}
+                        </small>
+                      ))}
+                      <button
+                        aria-label="Edit"
+                        disabled={busy}
+                        onClick={() => {
+                          draft(m.content);
+                          area.current?.focus();
+                        }}
+                      >
+                        <Pencil />
+                      </button>
+                    </>
+                  ) : (
+                    <Answer m={m} ar={ar} preview={edit} />
+                  )}
+                </article>
+              ))
+            )}
+            {busy && (
+              <div className="working" role="status" dir="auto">
+                {partial || stage || t("Loading…", "جاري التحميل…")}
+              </div>
+            )}
+          </section>
+        </div>
+        <footer
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            addFiles(e.dataTransfer.files);
+          }}
+        >
+          {error && (
+            <div role="alert">
+              {error}
+              {retry && (
+                <button disabled={busy} onClick={() => send(retry)}>
+                  <RefreshCw />
+                  {t("Retry", "جرّب تاني")}
+                </button>
+              )}
+            </div>
+          )}
+          <div className="composer">
+            <div className="chips">
+              {attached.map((f) => (
+                <button
+                  key={f.id}
+                  disabled={busy}
+                  onClick={() =>
+                    setAttached((x) => x.filter((d) => d.id !== f.id))
+                  }
+                >
+                  {f.filename}
+                  <X />
+                </button>
+              ))}
+              {files.map((f, i) => (
+                <button
+                  disabled={busy}
+                  key={i}
+                  onClick={() =>
+                    setFiles((items) => items.filter((_, j) => j !== i))
+                  }
+                >
+                  {f.name}
+                  <X />
+                </button>
+              ))}
+            </div>
+            <textarea
+              ref={area}
+              rows={1}
+              dir="auto"
+              disabled={busy}
+              aria-label="Message Astra"
+              placeholder={t("Message Astra…", "اكتب رسالتك…")}
+              value={text}
+              onPaste={(e) => {
+                if (e.clipboardData.files.length)
+                  addFiles(e.clipboardData.files);
+              }}
+              onChange={(e) => draft(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            <div className="bar">
+              <input
+                hidden
+                ref={picker}
+                type="file"
+                multiple
+                accept=".pdf,.docx,.txt,.csv,.xlsx,.md,.jpg,.jpeg,.png"
+                onChange={(e) => {
+                  addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                disabled={busy}
+                aria-label="Attach"
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip />
+                {t("Attach", "إرفاق")}
+              </button>
+              {busy && key.current ? (
+                <button
+                  className="primary"
+                  aria-label="Stop"
+                  onClick={() =>
+                    api("runs/" + key.current, "DELETE").catch(warn)
+                  }
+                >
+                  <Square />
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  aria-label="Send"
+                  disabled={
+                    busy || (!text.trim() && !files.length && !attached.length)
+                  }
+                  onClick={submit}
+                >
+                  <ArrowUp />
+                </button>
+              )}
+            </div>
+          </div>
+        </footer>
+      </section>
+      {settings && (
+        <div className="overlay">
+          <section role="dialog" aria-modal="true" className="panel">
+            <button onClick={() => setSettings(false)} aria-label="Close">
+              <X />
+            </button>
+            <h2>{t("Settings", "الإعدادات")}</h2>
+            {user.guest && (
+              <button className="primary" onClick={upgrade}>
+                {t(
+                  "Keep chats and create account",
+                  "احفظ المحادثات واعمل حساب",
+                )}
+              </button>
+            )}
+            {!user.guest && (
+              <>
+                <h3>Gmail</h3>
+                <p>{mail?.email}</p>
+                <button
+                  onClick={async () => {
+                    try {
+                      if (mail?.connected && !mail.needs_reconnect) {
+                        await api("integrations/gmail", "DELETE");
+                        await mailStatus();
+                      } else
+                        location.assign(
+                          (
+                            await api<{ authorization_url: string }>(
+                              "integrations/gmail/connect",
+                              "POST",
+                            )
+                          ).authorization_url,
+                        );
+                    } catch (e) {
+                      warn(e);
+                      setSettings(false);
+                    }
+                  }}
+                >
+                  <Mail />
+                  {mail?.connected && !mail.needs_reconnect
+                    ? t("Disconnect", "فصل الحساب")
+                    : t("Connect read-only", "ربط للقراءة فقط")}
+                </button>
+              </>
+            )}
+            <h3>{t("Uploaded files", "ملفاتك")}</h3>
+            {docs.map((doc) => (
+              <div className="bar" key={doc.id}>
+                <button
+                  disabled={attached.length + files.length >= 10}
+                  onClick={() => {
+                    if (!attached.some((x) => x.id === doc.id))
+                      setAttached([...attached, doc]);
+                    setSettings(false);
+                  }}
+                >
+                  {doc.filename}
+                </button>
+                <button
+                  aria-label="Delete file"
+                  onClick={() => {
+                    if (confirm(t("Delete this file?", "مسح الملف؟")))
+                      api("documents/" + doc.id, "DELETE")
+                        .then(() => {
+                          setAttached((a) => a.filter((f) => f.id !== doc.id));
+                          refresh();
+                        })
+                        .catch(warn);
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+            <button
+              onClick={() =>
+                api("auth/logout", "POST")
+                  .then(() => {
+                    Object.keys(sessionStorage)
+                      .filter((k) => k.startsWith(drafts) || k === pendingKey)
+                      .forEach((k) => sessionStorage.removeItem(k));
+                    signout();
+                  })
+                  .catch((e) => {
+                    if (e instanceof ApiError && e.status === 401) signout();
+                    else warn(e);
+                  })
+              }
+            >
+              <LogOut />
+              {t("Sign out", "تسجيل الخروج")}
+            </button>
+          </section>
+        </div>
+      )}
+      {preview && (
+        <div className="overlay">
+          <section className="editor panel" role="dialog" aria-modal="true">
+            <div className="bar">
+              <strong>{preview.title}</strong>
+              <button
+                aria-label="Close editor"
+                onClick={() => setPreview(undefined)}
+              >
+                <X />
+              </button>
+            </div>
+            <textarea
+              dir="auto"
+              value={preview.text}
+              onChange={(e) => edit(preview.title, e.target.value)}
+            />
+            <button onClick={() => download("Astra.md", preview.text)}>
+              <Download /> Markdown
+            </button>
+          </section>
+        </div>
+      )}
+    </main>
+  );
 }

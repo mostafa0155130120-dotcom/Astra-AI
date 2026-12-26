@@ -1,4 +1,4 @@
-from app.api import runs
+from app.api import runs, auth
 from app.models import RunReceipt, LoginTicket
 from app.llm import ModelUnavailable, on_delta
 from sqlalchemy.exc import IntegrityError
@@ -162,9 +162,10 @@ async def gmail_callback(
         raise HTTPException(status_code=400, detail="Google OAuth callback is missing required parameters")
     purpose = oauth_state_purpose(state)
     if purpose == "astra-login":
-        access_token = await complete_google_login(code, state, db)
+        uid = await complete_google_login(code, state, db)
+        ticket = await auth.issue_ticket(db,uid,state)
         return RedirectResponse(
-            url=settings.frontend_url.rstrip("/") + "/#astra_token=" + access_token + "&astra_state=" + state,
+            url=settings.frontend_url.rstrip("/") + "/#astra_ticket=" + ticket + "&astra_state=" + state,
             status_code=303,
         )
     if purpose == "gmail-connect":
@@ -499,6 +500,8 @@ async def create_guest_session(db: AsyncSession = Depends(get_db)):
 @app.post("/auth/register", response_model=TokenResponse)
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
     email = payload.email.lower()
+    if email.endswith("@guest.astra.local"):
+        raise HTTPException(422,"Invalid email domain")
     if await db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=409, detail="Email already registered")
     user = User(email=email, password_hash=hash_password(payload.password))
@@ -516,7 +519,7 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
 
 @app.get("/auth/me")
 async def me(user: User = Depends(current_user)):
-    return {"id":user.id,"email":user.email}
+    return {"id":user.id,"email":user.email,"guest":user.email.endswith("@guest.astra.local")}
 
 @app.post("/documents")
 async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
@@ -719,6 +722,7 @@ async def preview_document_chunks(
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(current_user),
+    page: int | None = None,
 ):
     """Preview a bounded page of indexed chunks from one owned document."""
     document = await db.scalar(
@@ -733,6 +737,8 @@ async def preview_document_chunks(
         DocumentChunk.document_id == document_id,
         DocumentChunk.user_id == user.id,
     )
+    if page is not None:
+        statement = statement.where(DocumentChunk.page_number == page)
     query = q.strip()
     if query:
         safe_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -1252,6 +1258,7 @@ async def agent_run_document_sources(
 
 
 app.include_router(runs.router)
+app.include_router(auth.router)
 
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):

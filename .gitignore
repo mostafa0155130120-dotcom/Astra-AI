@@ -19,3 +19,5 @@ htmlcov/
 chroma_db/
 qdrant_storage/
 .DS_Store
+*.tsbuildinfo
+next-env.d.ts
