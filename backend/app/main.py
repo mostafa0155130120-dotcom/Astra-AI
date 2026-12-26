@@ -856,7 +856,7 @@ def select_document_overview_chunks(chunks: list[dict], limit: int = 12) -> list
         return heading not in (
             "table of contents", "جدول المحتويات", "فهرس المحتويات",
             "references", "bibliography", "المراجع",
-        )) and len(content.strip()) >= 100
+        ) and len(content.strip()) >= 100
     eligible = [item for item in chunks if substantive(item)] or chunks
     if len(eligible) <= limit:
         return eligible
