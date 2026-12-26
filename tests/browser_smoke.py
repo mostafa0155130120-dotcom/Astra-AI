@@ -30,8 +30,8 @@ with sync_playwright() as pw:
         page.locator("input[type=file]").set_input_files({"name":"notes.txt","mimeType":"text/plain","buffer":b"Astra test file with notes on neural networks."})
         box.fill("اشرح الملف")
         box.press("Enter")
-        page.get_by_role("alert").wait_for()
-        assert "Model unavailable" in page.get_by_role("alert").inner_text()
+        page.locator("footer [role=alert]").wait_for()
+        assert any(x in page.locator("footer [role=alert]").inner_text() for x in ("مش متاح","failed"))
         if width<760:
             button("Menu").click()
         button("مساحة الضيف").click()

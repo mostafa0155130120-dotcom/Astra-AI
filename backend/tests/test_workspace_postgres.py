@@ -27,6 +27,9 @@ async def test_workspace_lifecycle(monkeypatch):
         assert all(r.status_code in (200,409) for r in results)
         first=next(r.json() for r in results if r.status_code==200)
         assert (await post("add task read notes","same-key")).json()==first
+        event=await client.get("/runs/same-key/events",headers=h)
+        assert event.headers["content-type"].startswith("text/event-stream")
+        assert '"status": "completed"' in event.text
         assert len((await client.get("/tasks",headers=h)).json())==1
         assert (await client.get("/tasks",headers=other)).json()==[]
         assert (await client.get("/runs/same-key",headers=other)).status_code==404
@@ -58,6 +61,8 @@ async def test_workspace_lifecycle(monkeypatch):
         assert reply.status_code==200 and "Result: 300\n" in prompts[-1]
         assert reply.json()["document_sources"][0]["document_id"]==doc
         conversation=reply.json()["conversation_id"]
+        history=(await client.get(f"/conversations/{conversation}/messages",headers=h)).json()
+        assert history[-1]["result"]["document_sources"]==reply.json()["document_sources"]
         assert (await post("اشرح الملف","explain-1",conversation_id=conversation)).status_code==200
         assert (await post("افتكر إن عندي امتحان","memory-1",conversation_id=conversation)).json()["tool_trace"][0]["verified"]
         mailbox=AsyncMock(return_value="MAIL_SAMPLE")

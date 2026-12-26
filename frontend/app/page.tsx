@@ -34,6 +34,7 @@ import {
   FileInfo,
 } from "./client";
 import { Answer } from "./answer";
+import { ExportMenu } from "./export";
 import { Auth } from "./auth";
 
 type Run = {
@@ -311,6 +312,7 @@ function Workspace({
   }
   function finish(req: Pending, r: Result) {
     if (req.key !== key.current || !alive.current) return;
+    stream.current?.close();
     key.current = "";
     sessionStorage.removeItem(pendingKey);
     setBusy(false);
@@ -326,15 +328,57 @@ function Workspace({
   }
   function fail(req: Pending, e: unknown, uncertain = false) {
     if (req.key !== key.current) return;
+    stream.current?.close();
     key.current = "";
     setBusy(false);
     setStage("");
     setPartial("");
-    warn(e);
+    if (e instanceof ApiError && e.status === 503 && ar)
+      setError("النموذج مش متاح حاليًا. جرّب تاني بعد التحقق من إعداداته.");
+    else warn(e);
     sessionStorage.removeItem(pendingKey);
     setRetry(uncertain ? req : { ...req, key: crypto.randomUUID() });
   }
+  const stream = useRef<EventSource | null>(null);
+  useEffect(
+    () => () => {
+      stream.current?.close();
+    },
+    [],
+  );
   async function watch(req: Pending) {
+    stream.current?.close();
+    if (typeof EventSource === "undefined") return poll(req);
+    const source = new EventSource("/api/runs/" + req.key + "/events");
+    stream.current = source;
+    source.onmessage = (event) => {
+      if (key.current !== req.key) {
+        source.close();
+        return;
+      }
+      const s: Run = JSON.parse(event.data);
+      setId(s.conversation_id);
+      if (s.result) {
+        source.close();
+        finish(req, s.result);
+        return;
+      }
+      if (s.status !== "running") {
+        source.close();
+        fail(
+          { ...req, conversation_id: s.conversation_id },
+          new Error(s.status),
+        );
+        return;
+      }
+      setPartial(s.partial);
+    };
+    source.onerror = () => {
+      source.close();
+      if (key.current === req.key) poll(req);
+    };
+  }
+  async function poll(req: Pending) {
     let misses = 0;
     while (key.current === req.key && alive.current) {
       await delay(850);
@@ -889,9 +933,7 @@ function Workspace({
               value={preview.text}
               onChange={(e) => edit(preview.title, e.target.value)}
             />
-            <button onClick={() => download("Astra.md", preview.text)}>
-              <Download /> Markdown
-            </button>
+            <ExportMenu text={preview.text} ar={ar} />
           </section>
         </div>
       )}

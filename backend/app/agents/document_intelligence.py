@@ -5,6 +5,8 @@ def _looks_like_heading(line: str) -> bool:
     value = " ".join((line or "").split()).strip()
     if not value or len(value) > 120 or len(value.split()) > 14:
         return False
+    if re.search(r"\d+[.,]\d+|\d+%|\.{3,}",value):
+        return False
     if value[-1:] in ".!?،؛:;":
         return False
     words = value.split()
@@ -107,14 +109,26 @@ def chunk_table_rows(rows: list[list], table_name: str = "Table") -> list[dict]:
 def chunk_document_pages(pages: list[tuple[int | None, str]], max_chars: int = 1100) -> list[dict]:
     """Split extracted page text on paragraph/heading boundaries with source page metadata."""
     blocks = []
+    page_kinds = {}
     for page_number, page_text in pages:
-        for line in re.split(r"\n+", page_text or ""):
-            value = " ".join(line.split()).strip()
-            if not value:
+        lines = [x.strip() for x in (page_text or "").splitlines() if x.strip()]
+        first = " ".join(lines[:3]).lower()
+        if page_number==1 and sum(key in page_text.lower() for key in
+            ("submitted","student","course","instructor","اسم الطالب","رقم الطالب","المقرر"))>=2:
+            page_kinds[page_number]="cover"
+        elif re.match(r"^(?:[ivx]+ |\d+ )?(?:list of (?:tables|figures|abbreviations)|table of contents|فهرس المحتويات|قائمة الأشكال|قائمة الجداول)",first):
+            page_kinds[page_number]="front_matter"
+        elif re.match(r"^(?:\d+ )?(?:references|bibliography|المراجع)\b",first) or (
+            re.match(r"^(?:\d+ )?\[\d+\]",first) and re.search(r"\b(?:19|20)\d\d\b",page_text) and "Proc." in page_text):
+            page_kinds[page_number]="references"
+        for line in lines:
+            if page_number and re.fullmatch(r"\d{1,4}|[ivx]{1,6}",line,re.I):
                 continue
-            blocks.append({
-                "page_number": page_number,
-                "kind": "heading" if _looks_like_heading(value) else "paragraph",
-                "text": value,
-            })
-    return chunk_text_blocks(blocks, max_chars=max_chars)
+            value = " ".join(line.split())
+            blocks.append({"page_number":page_number,
+                "kind":"heading" if _looks_like_heading(value) else "paragraph","text":value})
+    chunks=chunk_text_blocks(blocks,max_chars=max_chars)
+    for chunk in chunks:
+        if chunk["page_number"] in page_kinds:
+            chunk["structure"]["page_kind"]=page_kinds[chunk["page_number"]]
+    return chunks

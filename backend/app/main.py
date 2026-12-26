@@ -1,4 +1,6 @@
-from app.api import runs, auth
+from app.agents.ingestion import FORMATS, parse_file
+from app.agents.calculator import calculate
+from app.api import runs, auth, artifacts
 from app.models import RunReceipt, LoginTicket
 from app.llm import ModelUnavailable, on_delta
 from sqlalchemy.exc import IntegrityError
@@ -525,41 +527,16 @@ async def me(user: User = Depends(current_user)):
 async def upload_document(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
     filename = Path(file.filename or "upload").name
     suffix = Path(filename).suffix.lower()
-    if suffix not in {".pdf", ".txt", ".docx", ".csv", ".xlsx"}:
-        raise HTTPException(status_code=415, detail="Supported formats: PDF, DOCX, TXT, CSV, XLSX")
+    if suffix not in FORMATS or len(filename)>255:
+        raise HTTPException(415,"Supported formats: PDF, DOCX, TXT, Markdown, CSV, XLSX, PNG and JPEG")
     raw = await file.read(10 * 1024 * 1024 + 1)
     if not raw or len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File must be non-empty and no larger than 10 MB")
 
-    chunks: list[dict] = []
     try:
-        if suffix == ".pdf":
-            reader = PdfReader(BytesIO(raw))
-            if reader.is_encrypted:
-                raise HTTPException(status_code=400, detail="Password-protected PDFs are not supported")
-            pages = [(i + 1, _extract_pdf_page_text(page)) for i, page in enumerate(reader.pages)]
-            chunks = chunk_document_pages(pages)
-        elif suffix == ".docx":
-            chunks = chunk_document_pages([(None, _extract_docx_text(raw))])
-        elif suffix == ".txt":
-            chunks = chunk_document_pages([(None, _decode_text_bytes(raw))])
-        elif suffix == ".csv":
-            csv_text = _decode_text_bytes(raw)
-            rows = list(csv.reader(StringIO(csv_text)))
-            if not rows:
-                raise HTTPException(status_code=400, detail="The CSV file is empty.")
-            chunks = chunk_table_rows(rows, Path(filename).stem or "CSV table")
-        elif suffix == ".xlsx":
-            workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
-            try:
-                for worksheet in workbook.worksheets:
-                    rows = [
-                        [("" if value is None else str(value)) for value in row]
-                        for row in worksheet.iter_rows(values_only=True)
-                    ]
-                    chunks.extend(chunk_table_rows(rows, worksheet.title))
-            finally:
-                workbook.close()
+        chunks=await asyncio.to_thread(parse_file,raw,filename,_decode_text_bytes,_extract_docx_text,_extract_pdf_page_text)
+        if len(chunks)>20000:
+            raise HTTPException(413,"Please split this document into smaller files")
     except HTTPException:
         raise
     except Exception:
@@ -1055,7 +1032,7 @@ async def retrieve_csv_analysis_context(db: AsyncSession, user_id: int, query: s
                 DocumentChunk.document_id == document.id,
             )
             .order_by(DocumentChunk.id)
-            .limit(5001)
+            .limit(20000)
         )
         datasets.append((document.filename, [(row[0], row[1]) for row in result.all()]))
     return build_csv_analysis_context(datasets, query=query)
@@ -1259,6 +1236,7 @@ async def agent_run_document_sources(
 
 app.include_router(runs.router)
 app.include_router(auth.router)
+app.include_router(artifacts.router)
 
 @app.post("/chat")
 async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(current_user)):
@@ -1351,8 +1329,14 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
             effective_agent = "email"
         if not requested_attachment_ids and effective_agent not in {"rag","data_analyst","coordinator"}:
             if effective_agent != "general" or not re.search(
-                r"\b(it|that|these|its|previous|accuracy|results?|page|explain|continue|more)\b|ده|النتائج|كمل|الدقة|صفحة|اللي|اشرح|وضح|فيه|تاني|قارن|لخص",payload.message,re.I):
+                r"\b(it|that|these|its|previous|accuracy|results?|page|explain|continue|more|sum|average|total|mean|top|count)\b|ده|النتائج|كمل|الدقة|صفحة|اللي|اشرح|وضح|فيه|تاني|قارن|لخص",payload.message,re.I):
                 active_attachment_ids = []
+        if active_attachment_ids and effective_agent in {"rag","general"} and re.search(
+            r"\b(sum|total|average|mean|median|minimum|maximum|top|count)\b|متوسط|مجموع|إجمالي|اعلي|أعلى", payload.message,re.I):
+            tabular = await db.scalar(select(UserDocument.id).where(UserDocument.user_id==user_id,
+                UserDocument.id.in_(active_attachment_ids),UserDocument.file_type.in_(["csv","xlsx"])))
+            if tabular:
+                effective_agent="data_analyst"
         if active_attachment_ids and effective_agent == "general":
             effective_agent = "rag"
         # Initialize every response field before either the native-tool or graph path.
@@ -1364,7 +1348,11 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         task_creation = None
         email_approval = None
         plan = build_collaboration_plan(payload.message) if effective_agent=="coordinator" else [effective_agent]
-        native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db, trace=tool_trace)
+        native_answer = calculate(payload.message) if not requested_attachment_ids else None
+        if native_answer is not None:
+            tool_trace.append({"tool":"math.calculate","operation":"calculate","status":"completed","verified":True})
+        else:
+            native_answer = await execute_native_agent(effective_agent, payload.message, user.id, db, trace=tool_trace)
         if native_answer is not None:
             answer = native_answer
             agent_name = effective_agent
@@ -1530,8 +1518,10 @@ async def chat(payload: ChatRequest, db: AsyncSession = Depends(get_db), user: U
         _persist_tool_execution_logs(db,user_id,run_id,tool_trace)
         run.status = workflow_status if workflow_status in {"partial","failed"} else "completed"
         run.output_text = answer
-        db.add(Message(conversation_id=conversation.id,role="assistant",content=answer))
-        response = {"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,
+        assistant_message=Message(conversation_id=conversation.id,role="assistant",content=answer)
+        db.add(assistant_message)
+        await db.flush()
+        response = {"message_id":assistant_message.id,"run_id":run_id,"conversation_id":conversation.id,"agent":run.agent,
             "agents_used":agents_used,"workflow_trace":workflow_trace,"tool_trace":tool_trace,
             "workflow_status":workflow_status,"quality_checks":quality_checks,
             "task_creation":task_creation,"email_approval":email_approval,"response":answer,
@@ -1630,7 +1620,11 @@ async def messages(conversation_id: int, db: AsyncSession = Depends(get_db), use
     conversation = await db.scalar(select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id))
     if conversation is None: raise HTTPException(status_code=404, detail="Conversation not found")
     rows = await db.scalars(select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at))
-    return [{"role":m.role,"content":m.content,"attachment_ids":m.attachment_ids or [],"created_at":m.created_at} for m in rows]
+    receipts = await db.scalars(select(RunReceipt.response).join(AgentRun,AgentRun.id==RunReceipt.run_id)
+        .where(RunReceipt.user_id==user.id,AgentRun.conversation_id==conversation_id))
+    results={r["message_id"]:r for r in receipts if r and r.get("message_id")}
+    return [{"id":m.id,"role":m.role,"content":m.content,"attachment_ids":m.attachment_ids or [],
+        "created_at":m.created_at, **({"result":results[m.id]} if m.id in results else {})} for m in rows]
 
 
 @app.get("/conversations/{conversation_id}/agent-runs")

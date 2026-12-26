@@ -574,3 +574,39 @@ footer {
     transition: none !important;
   }
 }
+.printable {
+  display: none;
+}
+@media print {
+  html,
+  body,
+  .shell,
+  .editor,
+  .overlay {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    display: block !important;
+    position: static !important;
+    background: white !important;
+    color: black !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .shell > aside,
+  .shell > .main,
+  .editor textarea,
+  .editor .bar,
+  .editor .chips,
+  .editor [role="alert"] {
+    display: none !important;
+  }
+  .printable {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

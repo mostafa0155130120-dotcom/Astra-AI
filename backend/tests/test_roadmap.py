@@ -52,3 +52,69 @@ async def test_precise_followup_does_not_repeat_overview(monkeypatch):
     monkeypatch.setattr(main, "embed_texts", AsyncMock(return_value=None))
     context,_=await main.retrieve_document_context(db,1,"explain the file exact accuracy?",document_ids=[1],current_request="exact accuracy?")
     assert "87.76%" in context
+
+
+def test_bounded_math():
+    from app.agents.calculator import calculate
+    assert calculate("احسب (٥+٣)×٢")=="16"
+    assert calculate("calculate 2^10 / 2")=="512"
+    assert calculate("1/0") is None
+    assert calculate("3**999999") is None
+    assert calculate("print(42)") is None
+
+
+def test_scanned_pdf_and_image():
+    import shutil, pytest
+    from PIL import Image,ImageDraw,ImageFont
+    from io import BytesIO
+    from app.agents.ingestion import parse_file
+    if not all(shutil.which(x) for x in ["pdftoppm","tesseract"]):
+        pytest.skip("OCR binaries required")
+    image=Image.new("RGB",(1100,400),"white")
+    ImageDraw.Draw(image).text((52,120),"Astra optical test 7394",font=ImageFont.load_default(size=65),fill="black")
+    for ext in ["png","pdf"]:
+        buf=BytesIO()
+        image.save(buf,format=ext.upper())
+        rows=parse_file(buf.getvalue(),"scan."+ext,None,None,main._extract_pdf_page_text)
+        assert "7394" in rows[0]["content"]
+
+
+def test_editor_downloads_reopen_with_content():
+    from io import BytesIO
+    from docx import Document
+    from openpyxl import load_workbook
+    from pptx import Presentation
+    from app.api.artifacts import export,Export
+    def render(fmt):
+        return BytesIO(export(Export(format=fmt,text="# تقرير\n|Item|Value|\n|---|---|\n|A|=1+1|"),user=object()).body)
+    assert Document(render("docx")).paragraphs[0].text=="تقرير"
+    assert Presentation(render("pptx")).slides[0].shapes.title.text=="تقرير"
+    assert load_workbook(render("xlsx")).active["B3"].value=="'=1+1"
+    assert b"'=1+1" in render("csv").getvalue()
+
+
+async def test_multi_query_search_and_multi_url_browser(monkeypatch):
+    from app.agents import research
+    async def collect(q):
+        return [{"title":q,"url":"https://example.org/"+str(len(q)),"domain":"example.org","snippet":"Evidence","status":"page_fetched"}]
+    monkeypatch.setattr(research,"collect_research_sources",collect)
+    assert len(await research.deep_research("deep research on tokens"))==3
+    async def fetch(url):
+        return {"title":"Document","url":url,"text":"body "+url}
+    monkeypatch.setattr(g,"fetch_webpage",fetch)
+    model=AsyncMock(return_value="Two references.")
+    monkeypatch.setattr(g,"generate_text",model)
+    await g.agent_node({"agent":"browser","message":"compare https://one.example https://two.example"})
+    assert "body https://two.example" in model.await_args.args[0]
+
+
+def test_pdf_admin_and_decimal_columns():
+    from app.agents.retrieval import clean_extracted_text
+    assert clean_extracted_text("77.9 − 76.5 1.4 points")=="77.9 − 76.5 1.4 points"
+    assert clean_extracted_text("8 7 . 7 6 %")=="87.76%"
+    pages = [(1,"Student ID submitted for course "+"metadata "*22),
+             (2,"Abstract\n"+"These are key results. "*10),
+             (3,"ii\nList of Figures\n"+"Figure one .... "*12),
+             (4,"Results\n"+"The data show a clear pattern. "*12)]
+    selected=main.select_document_overview_chunks(chunk_document_pages(pages))
+    assert [x["page_number"] for x in selected]==[2,4]

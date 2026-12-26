@@ -36,6 +36,8 @@ def select_document_overview_chunks(chunks: list[dict], limit: int = 12) -> list
     for rows in groups.values():
         body = []
         for row in rows:
+            if (row.get("structure") or {}).get("page_kind") in {"cover","front_matter","references"}:
+                continue
             text = row.get("content", "").strip()
             section = (row.get("structure") or {}).get("section") or ""
             if not any(_ADMIN.fullmatch(_heading(x)) for x in (section, text.split("\n",1)[0])):
@@ -52,9 +54,17 @@ def select_document_overview_chunks(chunks: list[dict], limit: int = 12) -> list
         by_section = {}
         for i,row in enumerate(rows):
             title = (row.get("structure") or {}).get("section") or ""
-            if _KEY.search(title):
+            if _KEY.search(title) or re.search(r"introduction|background|limitations|recommendations|مقدمة|توصيات",title,re.I):
                 by_section.setdefault(title.casefold(), i)
         chosen = _sample(list(by_section.values()), count)
+        # Prefer broad page coverage before repeating a page.
+        seen = {rows[i].get("page_number") for i in chosen}
+        candidates = {}
+        for i,row in enumerate(rows):
+            page = row.get("page_number")
+            if page and page not in seen:
+                candidates.setdefault(page,i)
+        chosen.extend(_sample(list(candidates.values()),count-len(chosen)))
         rest = [i for i in range(len(rows)) if i not in chosen]
         selected.extend(rows[i] for i in sorted(chosen + _sample(rest,count-len(chosen))))
     return selected

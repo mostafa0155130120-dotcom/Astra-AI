@@ -60,3 +60,36 @@ async def cancel(key: str, db=Depends(get_db), user=Depends(current_user)):
         run.status="cancelled"
         await db.commit()
     return {"status":run.status}
+
+
+@router.get("/{key}/events")
+async def events(key: str, user=Depends(current_user)):
+    """Snapshots allow reconnection without replaying a tool or duplicating text."""
+    from fastapi.responses import StreamingResponse
+    from app.db import SessionLocal
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    owner=SimpleNamespace(id=user.id)
+
+    async def stream():
+        previous=None
+        for i in range(120):
+            async with SessionLocal() as session:
+                try:
+                    snapshot=await status(key,session,owner)
+                except HTTPException as exc:
+                    if exc.status_code!=404 or i>=10:
+                        return
+                    snapshot=None
+            if snapshot and snapshot!=previous:
+                yield "data: "+json.dumps(snapshot,ensure_ascii=False)+"\n\n"
+                previous=snapshot
+                if snapshot["status"]!="running":
+                    return
+            elif i%15==0:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(0.75)
+
+    return StreamingResponse(stream(),media_type="text/event-stream",headers={
+        "Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no"})

@@ -33,4 +33,3 @@ class GmailSendRequest(BaseModel):
     to: list[EmailStr] = Field(min_length=1, max_length=20)
     subject: str = Field(min_length=1, max_length=998)
     body: str = Field(min_length=1, max_length=50000)
-

@@ -317,7 +317,7 @@ def rank_document_chunks(
     return [{key: value for key, value in item.items() if key != "_source_index"} for _, _, item in selected]
 _TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
 _ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-_OCR_DECIMAL = re.compile(r"\d(?:\s*\d)*\s*[.,]\s*\d(?:\s*\d)*(?:\s*%)?")
+_OCR_DECIMAL = re.compile(r"(?<![\d.,])(?:\d[ \t]+){1,5}\d[ \t]*[.,][ \t]*\d(?:[ \t]+\d(?![\d.,])){0,5}(?:[ \t]*%)?(?![\d.,])")
 _NUMERIC_PATTERN = re.compile(r"\d+(?:[.,]\d+)?%?")
 _STOP_WORDS = {"the","a","an","and","or","to","of","in","on","for","is","are","was","were","be","with","by","from","as","at","it","this","that","what","which","who","how","when","where","why","please","me","my","في","من","على","عن","الى","إلى","ما","ماذا","كيف","هل","هو","هي","ده","دي","دا","اللي","مع","او","أو","و","يا","لو","كان","كانت"}
 _NORMALIZED_STOP_WORDS = {"الي","علي","او","في","من","عن","ما","ماذا","كيف","هل","هو","هي","ده","دي","دا","اللي","مع","يا","لو","كان","كانت","هذا","هذه"}
